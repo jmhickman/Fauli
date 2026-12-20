@@ -29,12 +29,14 @@ module Aes =
     let MacSize = 12
 
     ///
-    /// Usage constant marker byte for the encryption key derivation (0xAA).
-    let UsageMarkerEncrypt = 0x55uy
+    /// Usage constant marker byte for the integrity key (Ki) derivation (0x55).
+    /// RFC 3961 §5.3: Ki = usage | 0x55.
+    let UsageMarkerKi = 0x55uy
 
     ///
-    /// Usage constant marker byte for the decryption key derivation (0x55).
-    let UsageMarkerDecrypt = 0xAAuy
+    /// Usage constant marker byte for the encryption key (Ke) derivation (0xAA).
+    /// RFC 3961 §5.3: Ke = usage | 0xAA.
+    let UsageMarkerKe = 0xAAuy
 
 
 module Rc4 =

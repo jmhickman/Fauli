@@ -307,8 +307,8 @@ let internal buildUsageConstant (keyUsage : int) (marker : byte) : byte array =
 let private aesEncrypt (key : byte array) (keyUsage : int) (plaintext : byte array) (confounder : byte array option) (keySize : int) : byte array =
     let blockSize = Aes.BlockSize
     let macSize = Aes.MacSize
-    let ki = aesDerive key (buildUsageConstant keyUsage Aes.UsageMarkerEncrypt)
-    let ke = aesDerive key (buildUsageConstant keyUsage Aes.UsageMarkerDecrypt)
+    let ki = aesDerive key (buildUsageConstant keyUsage Aes.UsageMarkerKi)
+    let ke = aesDerive key (buildUsageConstant keyUsage Aes.UsageMarkerKe)
     let conf = defaultArg confounder (getRandomBytes blockSize)
     let basicPlaintext = concat2 conf plaintext
     use hmac = new HMACSHA1(ki)
@@ -320,8 +320,8 @@ let private aesEncrypt (key : byte array) (keyUsage : int) (plaintext : byte arr
 
 
 let private finishAesDecrypt (key : byte array) (keyUsage : int) (ciphertext : byte array) (blockSize : int) (macSize : int) : Result<byte array, CryptoError> =
-    let ki = aesDerive key (buildUsageConstant keyUsage Aes.UsageMarkerEncrypt)
-    let ke = aesDerive key (buildUsageConstant keyUsage Aes.UsageMarkerDecrypt)
+    let ki = aesDerive key (buildUsageConstant keyUsage Aes.UsageMarkerKi)
+    let ke = aesDerive key (buildUsageConstant keyUsage Aes.UsageMarkerKe)
     let basicCiphertext = Array.sub ciphertext 0 (ciphertext.Length - macSize)
     let basicPlaintext = aesCtsDecrypt ke basicCiphertext
     use hmac = new HMACSHA1(ki)
