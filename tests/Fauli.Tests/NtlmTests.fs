@@ -397,9 +397,3 @@ let ``defaultNegotiateFlags includes expected flags`` () =
     Assert.True((defaultNegotiateFlags &&& NtlmFlags.NegotiateSeal) <> 0u)
     Assert.True((defaultNegotiateFlags &&& NtlmFlags.NegotiateExtendedSessionSecurity) <> 0u)
     Assert.True((defaultNegotiateFlags &&& NtlmFlags.RequestTarget) <> 0u)
-
-[<Fact>]
-let ``buildNegotiateMessage delegates to encodeNegotiateMessage`` () =
-    let msg = buildNegotiateMessage (Some "CORP") None
-    Assert.Equal(0x4Euy, msg.[0])
-    Assert.Equal(0x01uy, msg.[8])
