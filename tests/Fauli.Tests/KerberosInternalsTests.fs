@@ -115,7 +115,7 @@ let ``encodePaEncTsEnc uses microseconds and is encodable`` () =
 let ``buildAsReqWithPreAuth produces non-empty request with PA-DATA`` () =
     let key = makeTestKeyFromPassword "testpw" "TESTREALMtestuser"
     let now = DateTime.UtcNow
-    let req = buildAsReqWithPreAuth "testuser" "TESTREALM" key now
+    let req = buildAsReqWithPreAuth "testuser" "TESTREALM" key now |> cryptoOk
 
     Assert.True(req.Length > 100)
     // Should start with APPLICATION 10 for AS-REQ
@@ -254,6 +254,7 @@ let ``buildTgsReq produces APPLICATION 12 and uses provided time`` () =
 
     let tgsReq = buildTgsReq tgtTicket sessionKey "cifs/server.example.com" "EXAMPLE.COM" "EXAMPLE.COM"
                              (encodePrincipalName 1 [| "user" |] |> parseBer) now
+                             |> cryptoOk
 
     Assert.True(tgsReq.Length > 150)
     Assert.Equal(0x6Cuy, tgsReq.[0])  // APPLICATION 12
@@ -276,6 +277,7 @@ let ``TGS uses serverTime from TgtResult when present (skew correction)`` () =
     let tgsReq = buildTgsReq tgt.ticketBytes tgt.sessionKey "host/test" "AD-LAB.LOCAL" "AD-LAB.LOCAL"
                              (defaultArg tgt.cname (encodePrincipalName 1 [||] |> parseBer))
                              (defaultArg tgt.serverTime DateTime.UtcNow)
+                             |> cryptoOk
 
     // The request was built using the skew-corrected time
     Assert.True(tgsReq.Length > 100)
@@ -310,7 +312,7 @@ let ``full preauth AS-REQ construction + decrypt roundtrip`` () =
     let key = makeTestKeyFromPassword password salt
     let now = DateTime.UtcNow
 
-    let asReq = buildAsReqWithPreAuth "Administrator" "TESTREALM" key now
+    let asReq = buildAsReqWithPreAuth "Administrator" "TESTREALM" key now |> cryptoOk
 
     // The request contains encrypted PA-DATA. We can't fully validate without KDC,
     // but we can at least ensure the encrypted portion is decryptable in principle
@@ -503,7 +505,7 @@ let ``AES128 full preauth AS-REQ construction + decrypt roundtrip`` () =
     let key = stringToKey EncryptionType.AES128_CTS_HMAC_SHA1_96 password salt |> cryptoOk
     let now = DateTime.UtcNow
 
-    let asReq = buildAsReqWithPreAuth "Administrator" "TESTREALM" key now
+    let asReq = buildAsReqWithPreAuth "Administrator" "TESTREALM" key now |> cryptoOk
 
     // The request contains encrypted PA-DATA. Verify the encrypted portion is decryptable.
     let paTsPlain = encodePaEncTsEnc now (Some (int (now.Ticks % 10000000L / 10L)))

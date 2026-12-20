@@ -680,19 +680,22 @@ let private negotiateDialects (client : TcpClient) (preferred : SmbDialect) : Re
 
 ///
 /// Build a SPNEGO-wrapped Kerberos token for SMB session setup.
-let private buildSmbKerberosToken (authParams : KerberosTicketParams) : byte array =
+let private buildSmbKerberosToken (authParams : KerberosTicketParams) : Result<byte array, AuthError> =
     let (ServiceTicket ticketBytes) = authParams.serviceTicket
-    buildSpnegoToken (buildApReqFromDomain ticketBytes authParams.sessionKey authParams.clientRealm authParams.clientName)
+    match buildApReqFromDomain ticketBytes authParams.sessionKey authParams.clientRealm authParams.clientName with
+    | Error e -> e |> Error
+    | Ok apReq -> buildSpnegoToken apReq |> Ok
 
 
 ///
-/// Perform SMB2 session setup using Kerberos (SPNEGO/GSSAPI).
-let private buildKerberosSessionSetupRequest (authParams : KerberosTicketParams) : byte array =
-    let token = buildSmbKerberosToken authParams
-    let sessionRequest = buildSessionSetupRequest token 0UL
-    let smb2Header = buildSmb2Header 0x0001us 1UL 0UL 0u 1us
-    
-    concat2 smb2Header sessionRequest
+/// Build the SMB2 SESSION_SETUP request carrying a Kerberos (SPNEGO/GSSAPI) token.
+let private buildKerberosSessionSetupRequest (authParams : KerberosTicketParams) : Result<byte array, AuthError> =
+    match buildSmbKerberosToken authParams with
+    | Error e -> e |> Error
+    | Ok token ->
+        let sessionRequest = buildSessionSetupRequest token 0UL
+        let smb2Header = buildSmb2Header 0x0001us 1UL 0UL 0u 1us
+        concat2 smb2Header sessionRequest |> Ok
 
 
 ///
@@ -944,7 +947,9 @@ let private smbNtlmSessionSetup (state : SmbNegotiateState) (authParams : NtlmRe
 let private smbSessionSetup (state : SmbNegotiateState) (authParams : ProtocolHandlerParams) : Result<SmbSessionState, AuthError> =
     match authParams with
     | KerberosTicket krb ->
-        smbKerberosSessionSetup state krb (buildKerberosSessionSetupRequest krb)
+        match buildKerberosSessionSetupRequest krb with
+        | Error e -> e |> Error
+        | Ok req -> smbKerberosSessionSetup state krb req
     | NtlmResponse ntlm -> smbNtlmSessionSetup state ntlm
     | _ -> NoSuitableAuthMethod |> Error
 
@@ -976,10 +981,13 @@ let private wrapSmbResponse (session : SmbSession) (authParams : ProtocolHandler
 
 ///
 /// Pre-build Kerberos SESSION_SETUP so NEGOTIATE → SESSION_SETUP is immediate on the wire.
-let private prebuiltKerberosSessionSetup (authParams : ProtocolHandlerParams) : (KerberosTicketParams * byte array) option =
+let private prebuiltKerberosSessionSetup (authParams : ProtocolHandlerParams) : Result<(KerberosTicketParams * byte array) option, AuthError> =
     match authParams with
-    | KerberosTicket krb -> Some (krb, buildKerberosSessionSetupRequest krb)
-    | _ -> None
+    | KerberosTicket krb ->
+        match buildKerberosSessionSetupRequest krb with
+        | Error e -> e |> Error
+        | Ok req -> Some (krb, req) |> Ok
+    | _ -> None |> Ok
 
 
 ///
@@ -1053,9 +1061,11 @@ let private continueAfterOpen (preferred : SmbDialect) (authParams : ProtocolHan
 /// SmbSession.Encryption is populated on the returned session.
 /// 
 let internal handleSmbWithDialect (host : Host) (authParams : ProtocolHandlerParams) (preferred : SmbDialect) : Result<AuthenticatedResponse, AuthError> =
-    let prebuilt = prebuiltKerberosSessionSetup authParams
-    openSmbConnection host
-    |> continueAfterOpen preferred authParams prebuilt
+    match prebuiltKerberosSessionSetup authParams with
+    | Error e -> e |> Error
+    | Ok prebuilt ->
+        openSmbConnection host
+        |> continueAfterOpen preferred authParams prebuilt
 
 
 ///

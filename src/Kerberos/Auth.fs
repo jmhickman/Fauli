@@ -76,10 +76,10 @@ let private decryptBytesOr (fail : AuthError) (key : Key) (usage : int) (ciphert
     | Error _ -> fail |> Error
 
 
-let private encryptBytes (key : Key) (usage : int) (plaintext : byte array) : byte array =
+let private encryptBytes (key : Key) (usage : int) (plaintext : byte array) : Result<byte array, AuthError> =
     match encrypt key usage plaintext None with
-    | Ok bytes -> bytes
-    | Error _ -> [||]
+    | Ok bytes -> bytes |> Ok
+    | Error e -> mapCryptoError e |> Error
 
 
 ///
@@ -293,69 +293,73 @@ let internal buildInitialAsReqForProver (username : string) (realm : string) (no
     buildInitialAsReqWithParams username realm now nonce
 
 
-let internal buildAsReqWithPreAuth (username : string) (realm : string) (key : Key) (now : DateTime) : byte array =
+let internal buildAsReqWithPreAuth (username : string) (realm : string) (key : Key) (now : DateTime) : Result<byte array, AuthError> =
     let nonce = Random.Shared.Next(1, 2147483647)
     let pacRequest = encodePaPacRequest true
     let paPac = encodePaData Fauli.Constants.Kerberos.PaPacRequest pacRequest
     let usec = int ((now.Ticks % 10000000L) / 10L)
     let timestampBytes = encodePaEncTsEnc now (usec |> Some)
-    let encryptedTimestamp = encryptBytes key KeyUsage.AsReqPaEncTs timestampBytes
-    let encData = encodeEncryptedData (int key.enctype) None encryptedTimestamp
-    let paEncTs = encodePaData paEncTimestamp encData
-    let kdcOptions = encodeKdcOptions ["forwardable"; "renewable"; "proxiable"]
-    let cname = encodePrincipalName Fauli.Constants.Kerberos.NamePrincipal [| username |] |> Some
-    let realmBytes = encodeRealm realm
-    let sname = encodePrincipalName Fauli.Constants.Kerberos.NamePrincipal [| "krbtgt"; realm |] |> Some
-    let till = now.AddHours 24.0 |> Some
-    let rtime = now.AddHours 24.0 |> Some
-    let etype = [| int key.enctype |]
-    let reqBody =
-        encodeKdcReqBody
-            { kdcOptions = kdcOptions
-              cname = cname
-              realm = realmBytes
-              sname = sname
-              till = till
-              rtime = rtime
-              nonce = nonce
-              etype = etype
-              additionalTickets = None }
-    let kdcReq = encodeKdcReq 10 (Some [| paPac; paEncTs |]) reqBody
-    encodeAsReq kdcReq
+    match encryptBytes key KeyUsage.AsReqPaEncTs timestampBytes with
+    | Error e -> e |> Error
+    | Ok encryptedTimestamp ->
+        let encData = encodeEncryptedData (int key.enctype) None encryptedTimestamp
+        let paEncTs = encodePaData paEncTimestamp encData
+        let kdcOptions = encodeKdcOptions ["forwardable"; "renewable"; "proxiable"]
+        let cname = encodePrincipalName Fauli.Constants.Kerberos.NamePrincipal [| username |] |> Some
+        let realmBytes = encodeRealm realm
+        let sname = encodePrincipalName Fauli.Constants.Kerberos.NamePrincipal [| "krbtgt"; realm |] |> Some
+        let till = now.AddHours 24.0 |> Some
+        let rtime = now.AddHours 24.0 |> Some
+        let etype = [| int key.enctype |]
+        let reqBody =
+            encodeKdcReqBody
+                { kdcOptions = kdcOptions
+                  cname = cname
+                  realm = realmBytes
+                  sname = sname
+                  till = till
+                  rtime = rtime
+                  nonce = nonce
+                  etype = etype
+                  additionalTickets = None }
+        let kdcReq = encodeKdcReq 10 (Some [| paPac; paEncTs |]) reqBody
+        encodeAsReq kdcReq |> Ok
 
 
 ///
 /// Internal overload accepting a fixed nonce for deterministic testing.
 /// Only exposed via InternalsVisibleTo for use by the prover test suite.
 /// 
-let internal buildPreauthAsReqForProver (username : string) (realm : string) (key : Key) (now : DateTime) (nonce : int) : byte array =
+let internal buildPreauthAsReqForProver (username : string) (realm : string) (key : Key) (now : DateTime) (nonce : int) : Result<byte array, AuthError> =
     let pacRequest = encodePaPacRequest true
     let paPac = encodePaData Fauli.Constants.Kerberos.PaPacRequest pacRequest
     let usec = int ((now.Ticks % 10000000L) / 10L)
     let timestampBytes = encodePaEncTsEnc now (usec |> Some)
-    let encryptedTimestamp = encryptBytes key KeyUsage.AsReqPaEncTs timestampBytes
-    let encData = encodeEncryptedData (int key.enctype) None encryptedTimestamp
-    let paEncTs = encodePaData paEncTimestamp encData
-    let kdcOptions = encodeKdcOptions ["forwardable"; "renewable"; "proxiable"]
-    let cname = encodePrincipalName Fauli.Constants.Kerberos.NamePrincipal [| username |] |> Some
-    let realmBytes = encodeRealm realm
-    let sname = encodePrincipalName Fauli.Constants.Kerberos.NamePrincipal [| "krbtgt"; realm |] |> Some
-    let till = now.AddHours 24.0 |> Some
-    let rtime = now.AddHours 24.0 |> Some
-    let etype = [| int key.enctype |]
-    let reqBody =
-        encodeKdcReqBody
-            { kdcOptions = kdcOptions
-              cname = cname
-              realm = realmBytes
-              sname = sname
-              till = till
-              rtime = rtime
-              nonce = nonce
-              etype = etype
-              additionalTickets = None }
-    let kdcReq = encodeKdcReq 10 (Some [| paPac; paEncTs |]) reqBody
-    encodeAsReq kdcReq
+    match encryptBytes key KeyUsage.AsReqPaEncTs timestampBytes with
+    | Error e -> e |> Error
+    | Ok encryptedTimestamp ->
+        let encData = encodeEncryptedData (int key.enctype) None encryptedTimestamp
+        let paEncTs = encodePaData paEncTimestamp encData
+        let kdcOptions = encodeKdcOptions ["forwardable"; "renewable"; "proxiable"]
+        let cname = encodePrincipalName Fauli.Constants.Kerberos.NamePrincipal [| username |] |> Some
+        let realmBytes = encodeRealm realm
+        let sname = encodePrincipalName Fauli.Constants.Kerberos.NamePrincipal [| "krbtgt"; realm |] |> Some
+        let till = now.AddHours 24.0 |> Some
+        let rtime = now.AddHours 24.0 |> Some
+        let etype = [| int key.enctype |]
+        let reqBody =
+            encodeKdcReqBody
+                { kdcOptions = kdcOptions
+                  cname = cname
+                  realm = realmBytes
+                  sname = sname
+                  till = till
+                  rtime = rtime
+                  nonce = nonce
+                  etype = etype
+                  additionalTickets = None }
+        let kdcReq = encodeKdcReq 10 (Some [| paPac; paEncTs |]) reqBody
+        encodeAsReq kdcReq |> Ok
 
 
 ///
@@ -415,9 +419,9 @@ let private sendPreAuthAsReq (kdcHost : string) (username : string) (realm : str
             match extractStimeFromKrbError response with
             | Some st -> st.AddSeconds 1.0
             | None -> DateTime.UtcNow
-        buildAsReqWithPreAuth username realm key preAuthNow
-        |> sendKdcRequest kdcHost 88
-        |> Ok
+        match buildAsReqWithPreAuth username realm key preAuthNow with
+        | Error e -> e |> Error
+        | Ok asReq -> sendKdcRequest kdcHost 88 asReq |> Ok
 
 
 ///
@@ -733,7 +737,7 @@ let private encodeCnameBytes (cname : BerValue) : byte array =
     | _ -> encodePrincipalName Fauli.Constants.Kerberos.NamePrincipal [| "" |]
 
 
-let internal buildTgsReq (tgtTicket : byte array) (sessionKey : Key) (spn : string) (realm : string) (crealm : string) (cname : BerValue) (now : DateTime) : byte array =
+let internal buildTgsReq (tgtTicket : byte array) (sessionKey : Key) (spn : string) (realm : string) (crealm : string) (cname : BerValue) (now : DateTime) : Result<byte array, AuthError> =
     let nonce = Random.Shared.Next(1, 2147483647)
     let spnParts =
         match spn.Split('/') with
@@ -747,29 +751,33 @@ let internal buildTgsReq (tgtTicket : byte array) (sessionKey : Key) (spn : stri
               cksum = None
               cusec = int (now.Ticks % 10000000L / 10L)
               ctime = now
-              seqNumber = None } 
-    let paTgs = 
-        encryptBytes sessionKey KeyUsage.TgsReqAuth authenticator
-        |> encodeEncryptedData (int sessionKey.enctype) None 
-        |> encodeApReq [] tgtTicket 
-        |> encodePaData 1 
-    let kdcOptions = encodeKdcOptions ["forwardable"; "renewable"; "renewable-ok"; "canonicalize"]
-    let realmBytes = encodeRealm realm
-    let sname = encodePrincipalName nameSrvInst spnParts |> Some
-    let till = now.AddHours 24.0 |> Some
-    let etype = [| int sessionKey.enctype |]
-    encodeKdcReqBody
-        { kdcOptions = kdcOptions
-          cname = None
-          realm = realmBytes
-          sname = sname
-          till = till
-          rtime = None
-          nonce = nonce
-          etype = etype
-          additionalTickets = None }
-    |> encodeKdcReq 12 (Some [| paTgs |]) 
-    |> encodeTgsReq 
+              seqNumber = None }
+    match encryptBytes sessionKey KeyUsage.TgsReqAuth authenticator with
+    | Error e -> e |> Error
+    | Ok encryptedAuthenticator ->
+        let paTgs =
+            encryptedAuthenticator
+            |> encodeEncryptedData (int sessionKey.enctype) None
+            |> encodeApReq [] tgtTicket
+            |> encodePaData 1
+        let kdcOptions = encodeKdcOptions ["forwardable"; "renewable"; "renewable-ok"; "canonicalize"]
+        let realmBytes = encodeRealm realm
+        let sname = encodePrincipalName nameSrvInst spnParts |> Some
+        let till = now.AddHours 24.0 |> Some
+        let etype = [| int sessionKey.enctype |]
+        encodeKdcReqBody
+            { kdcOptions = kdcOptions
+              cname = None
+              realm = realmBytes
+              sname = sname
+              till = till
+              rtime = None
+              nonce = nonce
+              etype = etype
+              additionalTickets = None }
+        |> encodeKdcReq 12 (Some [| paTgs |])
+        |> encodeTgsReq
+        |> Ok
 
 
 ///
@@ -868,12 +876,16 @@ let private acquireServiceTicket (kdcHost : string) (tgt : TgtResult) (spn : str
             encodePrincipalName Fauli.Constants.Kerberos.NamePrincipal [| "" |]
             |> parseBer
     let tgsRep =
-        buildTgsReq tgt.ticketBytes tgt.sessionKey spn realm crealm cname
-            (defaultArg tgt.serverTime DateTime.UtcNow)
-        |> sendKdcRequest kdcHost 88
-    match isKrbError tgsRep with
-    | true -> KerberosServiceTicketFailed |> Error
-    | false -> finishServiceTicketAfterReply tgt tgsRep
+        match buildTgsReq tgt.ticketBytes tgt.sessionKey spn realm crealm cname
+                    (defaultArg tgt.serverTime DateTime.UtcNow) with
+        | Error e -> e |> Error
+        | Ok tgsReq -> sendKdcRequest kdcHost 88 tgsReq |> Ok
+    match tgsRep with
+    | Error e -> e |> Error
+    | Ok rep ->
+        match isKrbError rep with
+        | true -> KerberosServiceTicketFailed |> Error
+        | false -> finishServiceTicketAfterReply tgt rep
 
 
 let internal getServiceTicket (kdcHost : string) (tgt : TgtResult) (spn : string) (realm : string) : Result<ServiceTicketResult, AuthError> =
@@ -1102,29 +1114,35 @@ let private buildSmbAuthenticatorMutual (crealm : string) (cname : BerValue) (no
 ///   - key usage 11
 /// Server returns STATUS_SUCCESS; SMB session key = ticket session key[0..15].
 /// 
-let internal buildApReq (ticketBytes : byte array) (sessionKey : Key) (crealm : string) (cname : BerValue) : byte array =
+let internal buildApReq (ticketBytes : byte array) (sessionKey : Key) (crealm : string) (cname : BerValue) : Result<byte array, AuthError> =
     let now = DateTime.UtcNow
     let authenticator = buildSmbAuthenticator crealm cname now
-    let encryptedAuthenticator = encryptBytes sessionKey KeyUsage.ApReqAuth authenticator
-    encodeApReq [] ticketBytes (encodeEncryptedData (int sessionKey.enctype) None encryptedAuthenticator)
+    match encryptBytes sessionKey KeyUsage.ApReqAuth authenticator with
+    | Error e -> e |> Error
+    | Ok encryptedAuthenticator ->
+        encodeApReq [] ticketBytes (encodeEncryptedData (int sessionKey.enctype) None encryptedAuthenticator)
+        |> Ok
 
 
 ///
 /// Build a KRB-AP-REQ with mutual authentication (APOptions.mutual-required + GSS cksum).
 /// Use when the acceptor requires mutual auth / DCE style (e.g. some RPC binds).
 /// 
-let internal buildApReqMutual (ticketBytes : byte array) (sessionKey : Key) (crealm : string) (cname : BerValue) : byte array =
+let internal buildApReqMutual (ticketBytes : byte array) (sessionKey : Key) (crealm : string) (cname : BerValue) : Result<byte array, AuthError> =
     let now = DateTime.UtcNow
     let authenticator = buildSmbAuthenticatorMutual crealm cname now
-    let encryptedAuthenticator = encryptBytes sessionKey KeyUsage.ApReqAuth authenticator
-    encodeApReq [ "mutual-required" ] ticketBytes (encodeEncryptedData (int sessionKey.enctype) None encryptedAuthenticator)
+    match encryptBytes sessionKey KeyUsage.ApReqAuth authenticator with
+    | Error e -> e |> Error
+    | Ok encryptedAuthenticator ->
+        encodeApReq [ "mutual-required" ] ticketBytes (encodeEncryptedData (int sessionKey.enctype) None encryptedAuthenticator)
+        |> Ok
 
 
 ///
 /// Build a KRB-AP-REQ using domain-level types (ServiceSessionKey, ClientPrincipalName).
 /// This is the entry point for protocol handlers that don't import Kerberos internals.
 /// 
-let internal buildApReqFromDomain (ticketBytes : byte array) (sessionKey : ServiceSessionKey) (crealm : string) (clientName : ClientPrincipalName) : byte array =
+let internal buildApReqFromDomain (ticketBytes : byte array) (sessionKey : ServiceSessionKey) (crealm : string) (clientName : ClientPrincipalName) : Result<byte array, AuthError> =
     let (ServiceSessionKey (keyBytes, enctype)) = sessionKey
     let (ClientPrincipalName nameBytes) = clientName
     let key =

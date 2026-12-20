@@ -387,9 +387,11 @@ let private sessionFromSuccess (stream : Stream) (nextMessageId : int) (bindResu
       BoundAs = boundAsFromMatchedDn bindResult.matchedDN }
 
 
-let private buildKerberosSpnegoToken (authParams : KerberosTicketParams) : byte array =
+let private buildKerberosSpnegoToken (authParams : KerberosTicketParams) : Result<byte array, AuthError> =
     let (ServiceTicket ticketBytes) = authParams.serviceTicket
-    buildSpnegoToken (buildApReqFromDomain ticketBytes authParams.sessionKey authParams.clientRealm authParams.clientName)
+    match buildApReqFromDomain ticketBytes authParams.sessionKey authParams.clientRealm authParams.clientName with
+    | Error e -> e |> Error
+    | Ok apReq -> buildSpnegoToken apReq |> Ok
 
 
 ///
@@ -404,9 +406,12 @@ let private sessionFromKerberosBind (stream : Stream) (bindResult : Result<LdapB
 
 
 let private performKerberosSaslBind (stream : Stream) (authParams : KerberosTicketParams) : Result<LdapSession, AuthError> =
-    buildKerberosSpnegoToken authParams
-    |> exchangeSaslBind stream 1
-    |> sessionFromKerberosBind stream
+    match buildKerberosSpnegoToken authParams with
+    | Error e -> e |> Error
+    | Ok token ->
+        token
+        |> exchangeSaslBind stream 1
+        |> sessionFromKerberosBind stream
 
 
 ///

@@ -23,6 +23,11 @@ let private makeTestKey () : Key =
     { enctype = EncryptionType.AES256_CTS_HMAC_SHA1_96
       contents = Array.init 32 (fun i -> byte (i + 42)) }
 
+let private authOk result =
+    match result with
+    | Ok v -> v
+    | Error e -> failwith $"expected Ok, got {e}"
+
 // APPLICATION 14 = 0x60 | 0x0E = 0x6E
 let private application14Tag = 0x6Euy
 
@@ -74,7 +79,7 @@ let ``buildApReq produces APPLICATION 14 (0x6E) structure`` () =
     let ticketBytes = Array.init 300 (fun i -> byte (i % 200))
     let cname = encodePrincipalName 1 [| "Administrator" |] |> parseBer
 
-    let apReq = buildApReq ticketBytes key "AD-LAB.LOCAL" cname
+    let apReq = buildApReq ticketBytes key "AD-LAB.LOCAL" cname |> authOk
 
     Assert.True(apReq.Length > 100)
     Assert.Equal(application14Tag, apReq.[0])
@@ -90,7 +95,7 @@ let ``buildApReq produces APPLICATION 14 with encrypted authenticator`` () =
     let ticketBytes = Array.init 300 (fun i -> byte (i % 200))
     let cname = encodePrincipalName 1 [| "Administrator" |] |> parseBer
 
-    let apReq = buildApReq ticketBytes key "AD-LAB.LOCAL" cname
+    let apReq = buildApReq ticketBytes key "AD-LAB.LOCAL" cname |> authOk
 
     Assert.Equal(application14Tag, apReq.[0])
     let parsed = parseBer apReq
@@ -110,8 +115,8 @@ let ``buildApReqMutual is distinct from buildApReq`` () =
     let key = makeTestKey ()
     let ticketBytes = Array.init 300 (fun i -> byte (i % 200))
     let cname = encodePrincipalName 1 [| "Administrator" |] |> parseBer
-    let plain = buildApReq ticketBytes key "AD-LAB.LOCAL" cname
-    let mutual = buildApReqMutual ticketBytes key "AD-LAB.LOCAL" cname
+    let plain = buildApReq ticketBytes key "AD-LAB.LOCAL" cname |> authOk
+    let mutual = buildApReqMutual ticketBytes key "AD-LAB.LOCAL" cname |> authOk
     Assert.Equal(application14Tag, mutual.[0])
     // Mutual path encrypts a different authenticator (GSS checksum + options)
     Assert.False((plain = mutual))
@@ -155,7 +160,10 @@ let ``buildSpnegoToken of buildApReq produces valid SPNEGO token`` () =
     let ticketBytes = Array.init 300 (fun i -> byte (i % 200))
     let cname = encodePrincipalName 1 [| "Administrator" |] |> parseBer
 
-    let spnego = buildSpnegoToken (buildApReq ticketBytes key "AD-LAB.LOCAL" cname)
+    let spnego =
+        buildApReq ticketBytes key "AD-LAB.LOCAL" cname
+        |> authOk
+        |> buildSpnegoToken
 
     Assert.True(spnego.Length > 100)
     Assert.Equal(0x60uy, spnego.[0])  // AID tag (application [0] constructed)
