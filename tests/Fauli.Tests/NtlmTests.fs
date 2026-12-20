@@ -87,6 +87,45 @@ let ``encodeNegotiateMessage includes workstation when provided`` () =
     let msg = encodeNegotiateMessage None (Some "WORKSTATION1")
     Assert.True(msg.Length > 48)
 
+[<Fact>]
+let ``NtlmFlags table matches MS-NLMP 2.2.2.5 NegotiateFlags bit values`` () =
+    Assert.Equal(0x00000001u, NtlmFlags.NegotiateUnicode)
+    Assert.Equal(0x00000002u, NtlmFlags.NegotiateOem)
+    Assert.Equal(0x00000004u, NtlmFlags.RequestTarget)
+    Assert.Equal(0x00000010u, NtlmFlags.NegotiateSign)
+    Assert.Equal(0x00000020u, NtlmFlags.NegotiateSeal)
+    Assert.Equal(0x00000040u, NtlmFlags.NegotiateDatagram)
+    Assert.Equal(0x00000080u, NtlmFlags.NegotiateLmKey)
+    Assert.Equal(0x00000200u, NtlmFlags.NegotiateNtlm)
+    Assert.Equal(0x00001000u, NtlmFlags.NegotiateOemDomainSupplied)
+    Assert.Equal(0x00002000u, NtlmFlags.NegotiateOemWorkstationSupplied)
+    Assert.Equal(0x00008000u, NtlmFlags.NegotiateAlwaysSign)
+    Assert.Equal(0x00010000u, NtlmFlags.TargetTypeDomain)
+    Assert.Equal(0x00020000u, NtlmFlags.TargetTypeServer)
+    Assert.Equal(0x00080000u, NtlmFlags.NegotiateExtendedSessionSecurity)
+    Assert.Equal(0x00100000u, NtlmFlags.NegotiateIdentify)
+    Assert.Equal(0x00400000u, NtlmFlags.RequestNonNtSessionKey)
+    Assert.Equal(0x00800000u, NtlmFlags.NegotiateTargetInfo)
+    Assert.Equal(0x02000000u, NtlmFlags.NegotiateVersion)
+    Assert.Equal(0x20000000u, NtlmFlags.Negotiate128)
+    Assert.Equal(0x40000000u, NtlmFlags.NegotiateKeyExch)
+    Assert.Equal(0x80000000u, NtlmFlags.Negotiate56)
+
+[<Fact>]
+let ``defaultNegotiateFlags composes to MS-NLMP 2.2.2.5 DWORD E2888235`` () =
+    // NEGOTIATE_UNICODE | REQUEST_TARGET | NEGOTIATE_SIGN | NEGOTIATE_SEAL |
+    // NEGOTIATE_NTLM | NEGOTIATE_ALWAYS_SIGN | NEGOTIATE_EXTENDED_SESSION_SECURITY |
+    // NEGOTIATE_TARGET_INFO | NEGOTIATE_VERSION | NEGOTIATE_KEY_EXCH |
+    // NEGOTIATE_128 | NEGOTIATE_56
+    Assert.Equal(0xE2888235u, defaultNegotiateFlags)
+
+[<Fact>]
+let ``Type1 NegotiateFlags DWORD at offset 12 matches defaultNegotiateFlags bit-for-bit`` () =
+    let msg = encodeNegotiateMessage None None
+    Assert.Equal(defaultNegotiateFlags, System.BitConverter.ToUInt32(msg, 12))
+    // Pinned spec composition, independent of the constants under test.
+    Assert.Equal(0xE2888235u, System.BitConverter.ToUInt32(msg, 12))
+
 // ============================================================================
 // 4. CHALLENGE_MESSAGE encoding and decoding
 // ============================================================================
