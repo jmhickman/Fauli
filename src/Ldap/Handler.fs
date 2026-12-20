@@ -345,6 +345,14 @@ let private pickServerSaslCreds (fields : (byte * byte array) list) : byte array
         | _ -> None)
 
 
+///
+/// Parse an LDAP BindResponse ([RFC 4511] §4.1.8/§4.2.2).
+/// Assumption: matchedDN and diagnosticMessage are taken positionally as the
+/// first and second OCTET STRINGs of the BindResponse body. Both fields are
+/// OCTET STRINGs by schema, so the parser cannot discriminate them by tag;
+/// servers always emit them in order, and serverSaslCreds is distinguished by
+/// its context tag [7]. The heuristic is documented, not fixed (plan §2.3).
+///
 let internal parseBindResponse (data : byte array) : Result<LdapBindResult, AuthError> =
     try
         let top = collectTlvs data 0
