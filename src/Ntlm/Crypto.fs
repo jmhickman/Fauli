@@ -116,13 +116,6 @@ let private computeNtProofStr (ntlmV2Hash : byte array) (serverChallenge : byte 
 
 
 ///
-/// Compute the full NTLMv2 response: NTProofStr || ClientBlob.
-let private computeNtV2Response (ntlmV2Hash : byte array) (serverChallenge : byte array) (clientBlob : byte array) : byte array =
-    let ntProofStr = computeNtProofStr ntlmV2Hash serverChallenge clientBlob
-    concat2 ntProofStr clientBlob
-
-
-///
 /// Compute the LMv2 response (used in the LmChallengeResponse field).
 let private computeLmV2Response (ntlmV2Hash : byte array) (serverChallenge : byte array) (clientChallenge : byte array) : byte array =
     use hmac = new HMACMD5(ntlmV2Hash)
@@ -182,7 +175,7 @@ let internal computeNtlmV2Response (password : string) (username : string) (doma
     let clientBlob =
         buildClientBlob clientChallenge challenge.targetInfo (challenge.targetInfo |> extractTimestamp)
     let ntProofStr = computeNtProofStr ntlmV2Hash challenge.serverChallenge clientBlob
-    let ntResponse = computeNtV2Response ntlmV2Hash challenge.serverChallenge clientBlob
+    let ntResponse = concat2 ntProofStr clientBlob
     let lmResponse = computeLmV2Response ntlmV2Hash challenge.serverChallenge clientChallenge
     let keyExchangeKey = computeExportedSessionKey ntlmV2Hash ntProofStr
     let keyExch =  challenge.negotiateFlags &&& NtlmFlags.NegotiateKeyExch <> 0u
