@@ -217,11 +217,22 @@ let internal aesCtsDecrypt (key : byte array) (ciphertext : byte array) : byte a
               pn ]
 
 
+///
+/// PBKDF2-HMAC-SHA1, the primitive used by the AES string-to-key
+/// ([RFC 3962] §4, vectors in [RFC 6070]).
+let internal pbkdf2
+    (passwordBytes : byte array)
+    (saltBytes : byte array)
+    (iterations : int)
+    (dkLen : int)
+    : byte array =
+    use kdf =
+        new Rfc2898DeriveBytes(passwordBytes, saltBytes, iterations, HashAlgorithmName.SHA1)
+    kdf.GetBytes dkLen
+
+
 let private aesStringToKey (keySize : int) (password : string) (salt : string) : byte array =
-    let passwordBytes = Encoding.UTF8.GetBytes password
-    use pbkdf2 =
-        new Rfc2898DeriveBytes(passwordBytes, Encoding.UTF8.GetBytes salt, 4096, HashAlgorithmName.SHA1)
-    pbkdf2.GetBytes keySize
+    pbkdf2 (Encoding.UTF8.GetBytes password) (Encoding.UTF8.GetBytes salt) 4096 keySize
 
 
 let rec private gcd a b =
