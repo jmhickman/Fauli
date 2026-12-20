@@ -304,7 +304,7 @@ let internal buildUsageConstant (keyUsage : int) (marker : byte) : byte array =
        marker |]
 
 
-let private aesEncrypt (key : byte array) (keyUsage : int) (plaintext : byte array) (confounder : byte array option) (keySize : int) : byte array =
+let private aesEncrypt (key : byte array) (keyUsage : int) (plaintext : byte array) (confounder : byte array option) : byte array =
     let blockSize = Aes.BlockSize
     let macSize = Aes.MacSize
     let ki = aesDerive key (buildUsageConstant keyUsage Aes.UsageMarkerKi)
@@ -334,7 +334,7 @@ let private finishAesDecrypt (key : byte array) (keyUsage : int) (ciphertext : b
     | true -> Array.sub basicPlaintext blockSize (basicPlaintext.Length - blockSize) |> Ok
 
 
-let private aesDecrypt (key : byte array) (keyUsage : int) (ciphertext : byte array) (keySize : int) : Result<byte array, CryptoError> =
+let private aesDecrypt (key : byte array) (keyUsage : int) (ciphertext : byte array) : Result<byte array, CryptoError> =
     let blockSize = Aes.BlockSize
     let macSize = Aes.MacSize
     match ciphertext.Length < blockSize + macSize with
@@ -597,9 +597,9 @@ let stringToKey (enctype : EncryptionType) (password : string) (salt : string) :
 let internal encrypt (key : Key) (keyUsage : int) (plaintext : byte array) (confounder : byte array option) : Result<byte array, CryptoError> =
     match key.enctype with
     | EncryptionType.AES256_CTS_HMAC_SHA1_96 ->
-        aesEncrypt key.contents keyUsage plaintext confounder 32 |> Ok
+        aesEncrypt key.contents keyUsage plaintext confounder |> Ok
     | EncryptionType.AES128_CTS_HMAC_SHA1_96 ->
-        aesEncrypt key.contents keyUsage plaintext confounder 16 |> Ok
+        aesEncrypt key.contents keyUsage plaintext confounder |> Ok
     | EncryptionType.ARCFOUR_HMAC_MD5 ->
         rc4HmacMd5Encrypt key.contents keyUsage plaintext confounder |> Ok
     | other -> UnsupportedEncryptionType other |> Error
@@ -613,9 +613,9 @@ let internal encrypt (key : Key) (keyUsage : int) (plaintext : byte array) (conf
 let internal decrypt (key : Key) (keyUsage : int) (ciphertext : byte array) : Result<byte array, CryptoError> =
     match key.enctype with
     | EncryptionType.AES256_CTS_HMAC_SHA1_96 ->
-        aesDecrypt key.contents keyUsage ciphertext 32
+        aesDecrypt key.contents keyUsage ciphertext
     | EncryptionType.AES128_CTS_HMAC_SHA1_96 ->
-        aesDecrypt key.contents keyUsage ciphertext 16
+        aesDecrypt key.contents keyUsage ciphertext
     | EncryptionType.ARCFOUR_HMAC_MD5 ->
         rc4HmacMd5Decrypt key.contents keyUsage ciphertext
     | other -> UnsupportedEncryptionType other |> Error
