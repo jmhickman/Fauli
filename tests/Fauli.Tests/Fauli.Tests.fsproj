@@ -19,6 +19,7 @@
     <Compile Include="LdapWireTests.fs" />
     <Compile Include="LdapTlsTests.fs" />
     <Compile Include="SolverPureTests.fs" />
+    <Compile Include="GoldenVectorsMd4.fs" />
   </ItemGroup>
 
   <ItemGroup>
