@@ -22,6 +22,7 @@
     <Compile Include="GoldenVectorsMd4.fs" />
     <Compile Include="GoldenVectorsAesKdf.fs" />
     <Compile Include="GoldenVectorsAesCts.fs" />
+    <Compile Include="GoldenVectorsRc4Hmac.fs" />
   </ItemGroup>
 
   <ItemGroup>
