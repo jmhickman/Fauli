@@ -442,22 +442,8 @@ let private ldapNtlmType1Flags : uint32 =
     ||| NtlmFlags.Negotiate56
 
 
-///
-/// Overwrite the flags DWORD at offset 12 of a Type1 message.
-let private overwriteNtlmFlags (buf : byte array) (flags : uint32) : byte array =
-    match buf.Length >= 16 with
-    | false -> buf
-    | true ->
-        buf.[12] <- byte (flags &&& 0xFFu)
-        buf.[13] <- byte (flags >>> 8 &&& 0xFFu)
-        buf.[14] <- byte (flags >>> 16 &&& 0xFFu)
-        buf.[15] <- byte (flags >>> 24 &&& 0xFFu)
-        buf
-
-
 let private buildNtlmType1 (domain : string) (workstation : string) : byte array =
-    let msg = encodeNegotiateMessage (Some domain) (Some workstation) |> Array.copy
-    overwriteNtlmFlags msg ldapNtlmType1Flags
+    encodeNegotiateMessage ldapNtlmType1Flags (Some domain) (Some workstation)
 
 
 ///

@@ -799,22 +799,8 @@ let private ntlmWorkstationName () : string =
     clampWorkstationName Environment.MachineName
 
 
-///
-/// Overwrite the flags DWORD at offset 12 of a Type1 message.
-let private overwriteNtlmFlags (buf : byte array) (flags : uint32) : byte array =
-    match buf.Length >= 16 with
-    | false -> buf
-    | true ->
-        buf.[12] <- byte (flags &&& 0xFFu)
-        buf.[13] <- byte (flags >>> 8 &&& 0xFFu)
-        buf.[14] <- byte (flags >>> 16 &&& 0xFFu)
-        buf.[15] <- byte (flags >>> 24 &&& 0xFFu)
-        buf
-
-
 let private buildSmbNtlmType1 (domain : string) (workstation : string) : byte array =
-    let msg = encodeNegotiateMessage (Some domain) (Some workstation) |> Array.copy
-    overwriteNtlmFlags msg smbNtlmType1Flags
+    encodeNegotiateMessage smbNtlmType1Flags (Some domain) (Some workstation)
 
 
 ///

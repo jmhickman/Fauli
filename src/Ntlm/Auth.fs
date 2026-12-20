@@ -134,7 +134,7 @@ let private mapNtlmTransportException (ex : exn) : AuthError =
 ///
 /// Perform the complete NetNTLMv2 three-message exchange over an existing TCP connection.
 let internal authenticateWithNtlmV2 (client : TcpClient) (username : string) (password : string) (domain : string) (workstation : string option) : Result<NtlmResult, AuthError> =
-    let negotiateMsg = encodeNegotiateMessage (Some domain) workstation
+    let negotiateMsg = encodeNegotiateMessage defaultNegotiateFlags (Some domain) workstation
     try
         let challengeData = sendNtlmMessage client negotiateMsg
         decodeChallengeMessage challengeData

@@ -250,28 +250,26 @@ let extractTimestamp (pairs : AvPair list) : DateTime option =
 
 ///
 /// Encode a NEGOTIATE_MESSAGE (Type 1).
-/// If `domain` and `workstation` are provided, the corresponding flags are set
-/// and the strings are appended to the payload.
+/// The NegotiateFlags DWORD is written verbatim from `flags` ([MS-NLMP] §2.2.2.5);
+/// field-presence bits such as NEGOTIATE_OEM_DOMAIN_SUPPLIED are the caller's
+/// responsibility. Provided domain/workstation strings are appended to the payload.
 /// 
-let internal encodeNegotiateMessage (domain : string option) (workstation : string option) : byte array =
-    let domainBytes, flags' =
+let internal encodeNegotiateMessage (flags : uint32) (domain : string option) (workstation : string option) : byte array =
+    let domainBytes =
         match domain with
-        | Some d ->
-            toOem d, defaultNegotiateFlags ||| NtlmFlags.NegotiateOemDomainSupplied
-        | None -> [||], defaultNegotiateFlags
+        | Some d -> toOem d
+        | None -> [||]
     
-    let workstationBytes, flags'' =
+    let workstationBytes =
         match workstation with
-        | Some w ->
-            toOem w, flags' ||| NtlmFlags.NegotiateOemWorkstationSupplied
-        | None -> [||], flags'
+        | Some w -> toOem w
+        | None -> [||]
     
-    let flags = flags''
     let fixedSize = 48
     let buf = Array.zeroCreate<byte> (fixedSize + domainBytes.Length + workstationBytes.Length)
     Array.Copy(signature, buf, 8)
     writeUint32Le buf 8 (uint32 ntLmNegotiate)
-    writeUint32Le buf 12 (uint32 flags)
+    writeUint32Le buf 12 flags
     
     match domainBytes.Length > 0 with
     | true ->

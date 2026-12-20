@@ -59,7 +59,7 @@ let ``computeNtlmV2Hash differs for different usernames`` () =
 
 [<Fact>]
 let ``encodeNegotiateMessage starts with NTLMSSP signature`` () =
-    let msg = encodeNegotiateMessage None None
+    let msg = encodeNegotiateMessage defaultNegotiateFlags None None
     Assert.Equal(0x4Euy, msg.[0])  // N
     Assert.Equal(0x54uy, msg.[1])  // T
     Assert.Equal(0x4Cuy, msg.[2])  // L
@@ -71,7 +71,7 @@ let ``encodeNegotiateMessage starts with NTLMSSP signature`` () =
 
 [<Fact>]
 let ``encodeNegotiateMessage has type 1`` () =
-    let msg = encodeNegotiateMessage None None
+    let msg = encodeNegotiateMessage defaultNegotiateFlags None None
     Assert.Equal(0x01uy, msg.[8])
     Assert.Equal(0x00uy, msg.[9])
     Assert.Equal(0x00uy, msg.[10])
@@ -79,12 +79,12 @@ let ``encodeNegotiateMessage has type 1`` () =
 
 [<Fact>]
 let ``encodeNegotiateMessage includes domain when provided`` () =
-    let msg = encodeNegotiateMessage (Some "CORP") None
+    let msg = encodeNegotiateMessage defaultNegotiateFlags (Some "CORP") None
     Assert.True(msg.Length > 48)
 
 [<Fact>]
 let ``encodeNegotiateMessage includes workstation when provided`` () =
-    let msg = encodeNegotiateMessage None (Some "WORKSTATION1")
+    let msg = encodeNegotiateMessage defaultNegotiateFlags None (Some "WORKSTATION1")
     Assert.True(msg.Length > 48)
 
 [<Fact>]
@@ -121,10 +121,36 @@ let ``defaultNegotiateFlags composes to MS-NLMP 2.2.2.5 DWORD E2888235`` () =
 
 [<Fact>]
 let ``Type1 NegotiateFlags DWORD at offset 12 matches defaultNegotiateFlags bit-for-bit`` () =
-    let msg = encodeNegotiateMessage None None
+    let msg = encodeNegotiateMessage defaultNegotiateFlags None None
     Assert.Equal(defaultNegotiateFlags, System.BitConverter.ToUInt32(msg, 12))
     // Pinned spec composition, independent of the constants under test.
     Assert.Equal(0xE2888235u, System.BitConverter.ToUInt32(msg, 12))
+
+[<Fact>]
+let ``Type1 encodes each named flag at its MS-NLMP 2.2.2.5 bit`` () =
+    let encodedFlag (flag : uint32) =
+        System.BitConverter.ToUInt32(encodeNegotiateMessage flag None None, 12)
+    Assert.Equal(0x00000001u, encodedFlag NtlmFlags.NegotiateUnicode)
+    Assert.Equal(0x00000002u, encodedFlag NtlmFlags.NegotiateOem)
+    Assert.Equal(0x00000004u, encodedFlag NtlmFlags.RequestTarget)
+    Assert.Equal(0x00000010u, encodedFlag NtlmFlags.NegotiateSign)
+    Assert.Equal(0x00000020u, encodedFlag NtlmFlags.NegotiateSeal)
+    Assert.Equal(0x00000040u, encodedFlag NtlmFlags.NegotiateDatagram)
+    Assert.Equal(0x00000080u, encodedFlag NtlmFlags.NegotiateLmKey)
+    Assert.Equal(0x00000200u, encodedFlag NtlmFlags.NegotiateNtlm)
+    Assert.Equal(0x00001000u, encodedFlag NtlmFlags.NegotiateOemDomainSupplied)
+    Assert.Equal(0x00002000u, encodedFlag NtlmFlags.NegotiateOemWorkstationSupplied)
+    Assert.Equal(0x00008000u, encodedFlag NtlmFlags.NegotiateAlwaysSign)
+    Assert.Equal(0x00010000u, encodedFlag NtlmFlags.TargetTypeDomain)
+    Assert.Equal(0x00020000u, encodedFlag NtlmFlags.TargetTypeServer)
+    Assert.Equal(0x00080000u, encodedFlag NtlmFlags.NegotiateExtendedSessionSecurity)
+    Assert.Equal(0x00100000u, encodedFlag NtlmFlags.NegotiateIdentify)
+    Assert.Equal(0x00400000u, encodedFlag NtlmFlags.RequestNonNtSessionKey)
+    Assert.Equal(0x00800000u, encodedFlag NtlmFlags.NegotiateTargetInfo)
+    Assert.Equal(0x02000000u, encodedFlag NtlmFlags.NegotiateVersion)
+    Assert.Equal(0x20000000u, encodedFlag NtlmFlags.Negotiate128)
+    Assert.Equal(0x40000000u, encodedFlag NtlmFlags.NegotiateKeyExch)
+    Assert.Equal(0x80000000u, encodedFlag NtlmFlags.Negotiate56)
 
 // ============================================================================
 // 4. CHALLENGE_MESSAGE encoding and decoding
@@ -245,7 +271,7 @@ let ``encodeAuthenticateMessage includes MIC at offset 64`` () =
 [<Fact>]
 let ``computeMic is deterministic`` () =
     let key = Array.init 16 (fun i -> byte i)
-    let n1 = encodeNegotiateMessage None None
+    let n1 = encodeNegotiateMessage defaultNegotiateFlags None None
     let c1 = Array.zeroCreate<byte> 56
     c1.[0] <- 0x4Euy; c1.[1] <- 0x54uy; c1.[2] <- 0x4Cuy; c1.[3] <- 0x4Duy
     c1.[4] <- 0x53uy; c1.[5] <- 0x53uy; c1.[6] <- 0x50uy; c1.[7] <- 0x00uy
@@ -260,7 +286,7 @@ let ``computeMic is deterministic`` () =
 let ``computeMic differs for different session keys`` () =
     let key1 = Array.init 16 (fun i -> byte i)
     let key2 = Array.init 16 (fun i -> byte (255 - i))
-    let n = encodeNegotiateMessage None None
+    let n = encodeNegotiateMessage defaultNegotiateFlags None None
     let c = Array.zeroCreate<byte> 56
     c.[0] <- 0x4Euy; c.[1] <- 0x54uy; c.[2] <- 0x4Cuy; c.[3] <- 0x4Duy
     c.[4] <- 0x53uy; c.[5] <- 0x53uy; c.[6] <- 0x50uy; c.[7] <- 0x00uy
@@ -338,7 +364,7 @@ let ``buildAuthenticateMessage produces valid message with MIC`` () =
           targetInfo = [] }
 
     let resp = computeNtlmV2Response "P@ssw0rd" "Administrator" "CORP" challenge
-    let negotiateMsg = encodeNegotiateMessage (Some "CORP") (Some "CLIENT01")
+    let negotiateMsg = encodeNegotiateMessage defaultNegotiateFlags (Some "CORP") (Some "CLIENT01")
     let challengeData = Array.zeroCreate<byte> 56
     challengeData.[0] <- 0x4Euy; challengeData.[1] <- 0x54uy; challengeData.[2] <- 0x4Cuy; challengeData.[3] <- 0x4Duy
     challengeData.[4] <- 0x53uy; challengeData.[5] <- 0x53uy; challengeData.[6] <- 0x50uy; challengeData.[7] <- 0x00uy
