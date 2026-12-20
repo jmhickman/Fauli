@@ -17,14 +17,26 @@ open Fauli.Kerberos.Encryption
 // spec-published value reachable for this family is the etype-23 key
 // itself (the NT hash), published in MS-NLMP §4.2.2.1.2.
 //
-// Code-reading finding (reported, not asserted here): RFC 4757 §1.4/§1.5
-// define K1 = MD5(K || 0x55) and K3 = MD5(K || 0x99), and Ki/Ke/checksum
-// all key off K3. Fauli's rc4HmacMd5Encrypt/Decrypt use Key.contents
-// directly as the HMAC-MD5 base and no MD5(K || marker) derivation
-// exists anywhere in src — so an ARCFOUR key produced by stringToKey
-// (raw MD4) is one derivation step short of the RFC. No published
-// end-to-end vector exists to demonstrate the mismatch by KAT; see the
-// stage report. Production code untouched per stage rules.
+// Algorithm note (corrected after overseer review of an earlier draft of
+// this comment): the RFC 4757 encrypt/decrypt pseudocode is
+//   K1 = HMAC(K, T);  K2 = K1;  Checksum = HMAC(K2, confounder || data);
+//   K3 = HMAC(K1, Checksum);  ciphertext = Checksum || RC4(K3, ...).
+// Fauli implements exactly this: ki = HMACMD5(key, usageBytes) is the RFC
+// K1, the checksum is keyed by ki, ke = HMACMD5(ki, cksum) is the RFC K3,
+// and decrypt mirrors section 1.7 including the K2 verification. The
+// 0x55/0x99 markers are RFC 3961 simplified-profile constants, not RFC
+// 4757 ones; no marker derivation is required by RFC 4757.
+//
+// Trace-only observations on the usage-9 fallback (report-only, no code
+// change, per overseer): in tryRc4Usage9Fallback the local binding is
+// named usage8Bytes but holds the value 9, and the function receives the
+// already-derived ki, so it computes HMAC(K1, 9) instead of re-deriving
+// from the raw key with T = 8 as the MIT usage-8/9 errata fallback
+// intends. For keyUsage = 9 the main path already derives with T = 9 via
+// rc4MapUsage passthrough, so this fallback can never verify an
+// RFC-conforming message: it is reachable only after the primary check
+// fails and is effectively dead code whose failure is the same
+// MacVerificationFailed.
 // ============================================================================
 
 let private toHex (b : byte array) =
