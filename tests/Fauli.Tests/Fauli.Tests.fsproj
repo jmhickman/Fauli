@@ -21,6 +21,7 @@
     <Compile Include="SolverPureTests.fs" />
     <Compile Include="GoldenVectorsMd4.fs" />
     <Compile Include="GoldenVectorsAesKdf.fs" />
+    <Compile Include="GoldenVectorsAesCts.fs" />
   </ItemGroup>
 
   <ItemGroup>
