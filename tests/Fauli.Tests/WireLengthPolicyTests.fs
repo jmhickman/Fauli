@@ -216,6 +216,12 @@ let ``Ldap adapter accepts exactly the strictDer acceptance set`` () =
             [ 0x04uy; 0x90uy ]
             [ 0x04uy; 0x85uy; 0x00uy; 0x00uy; 0x00uy; 0x00uy; 0x01uy; 0x2Buy ]
             [ 0x04uy; 0x82uy; 0x01uy ]
+            // Low7Bits mask: the pre-amendment Ldap decoder rejected these
+            // oversized counts (0x7F mask > 4) — the adapter must too.
+            [ 0x04uy; 0x91uy; 0x05uy ]
+            [ 0x04uy; 0x94uy; 0x01uy; 0x02uy; 0x03uy; 0x04uy ]
+            [ 0x04uy; 0xA1uy; 0x05uy ]
+            [ 0x04uy; 0xF4uy; 0x01uy; 0x02uy; 0x03uy; 0x04uy ]
         ]
     for item in rejectedItems do
         Assert.True(dnOf item = "", $"item {item} should stop the walk, got matchedDN")
