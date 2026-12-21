@@ -504,31 +504,6 @@ let private extractTgtSessionKey (rep : BerValue) (etype : EncryptionType) (key 
 
 
 ///
-/// Derive the key and salt for a given etype, then send the pre-auth AS-REQ.
-let private sendPreAuthAsReqWithEtype (kdcHost : string) (username : string) (realm : string) (etype : EncryptionType) (salt : string option) (password : string) (response : byte array) : Result<byte array, AuthError> =
-    let saltStr = deriveSaltStr salt realm username
-    sendPreAuthAsReq kdcHost username realm etype saltStr password response
-
-
-///
-/// From supported etypes, pick the preferred etype and send the pre-auth AS-REQ.
-let private buildAndSendPreAuthAsReq (kdcHost : string) (username : string) (realm : string) (password : string) (response : byte array) (supportedEtypes : (int * string option) list) : Result<byte array, AuthError> =
-    let etype, salt = pickPreferredEtype supportedEtypes
-    let saltStr = deriveSaltStr salt realm username
-    sendPreAuthAsReq kdcHost username realm etype saltStr password response
-
-
-///
-/// Decrypt the AS-REP enc-part and extract the TGT session key, using auto-selected etype.
-let private extractTgtSessionKeyFromRep (response : byte array) (password : string) (realm : string) (username : string) (rep : BerValue) : Result<TgtResult, AuthError> =
-    let etype, salt = extractSupportedEtypes response |> pickPreferredEtype 
-    let saltStr = deriveSaltStr salt realm username
-    match derivedKey etype password saltStr with
-    | Error e -> e |> Error
-    | Ok key -> extractTgtSessionKey rep etype key saltStr password
-
-
-///
 /// Set server time on the TGT result.
 let private setServerTime (preAuthNow : DateTime) (tgt : TgtResult) : TgtResult =
     { tgt with serverTime = preAuthNow |> Some }
@@ -547,25 +522,60 @@ let private saltForRequestedEtype (requestedEtype : EncryptionType) (supportedEt
 
 
 ///
-/// Verify etype support and send pre-auth AS-REQ with explicit etype.
-let private buildAndSendPreAuthAsReqWithEtype (kdcHost : string) (username : string) (realm : string) (requestedEtype : EncryptionType) (password : string) (response : byte array) (supportedEtypes : (int * string option) list) : Result<byte array, AuthError> =
-    let etypeSupported = List.exists (fun (et, _) -> et = int requestedEtype) supportedEtypes
-    match etypeSupported with
-    | false -> (UnexpectedError $"KDC does not support requested encryption type {requestedEtype}") |> Error
-    | true ->
-        let salt = saltForRequestedEtype requestedEtype supportedEtypes
-        sendPreAuthAsReqWithEtype kdcHost username realm requestedEtype salt password response
+/// Resolve the (etype, saltStr) pair for an exchange from an optional explicit
+/// etype: None auto-picks the strongest supported etype, Some uses the requested
+/// etype with its advertised salt. This is the single source of truth behind the
+/// former WithEtype family (plan §3.3).
+let private resolveEtypeSalt
+    (requestedEtype : EncryptionType option)
+    (supportedEtypes : (int * string option) list)
+    (realm : string)
+    (username : string)
+    : EncryptionType * string =
+    match requestedEtype with
+    | None ->
+        let etype, salt = pickPreferredEtype supportedEtypes
+        (etype, deriveSaltStr salt realm username)
+    | Some etype ->
+        let salt = saltForRequestedEtype etype supportedEtypes
+        (etype, deriveSaltStr salt realm username)
 
 
 ///
-/// Decrypt the AS-REP enc-part and extract the TGT session key, using explicit etype.
-let private extractTgtSessionKeyFromRepWithEtype (response : byte array) (requestedEtype : EncryptionType) (password : string) (realm : string) (username : string) (rep : BerValue) : Result<TgtResult, AuthError> =
-    let supportedEtypes = extractSupportedEtypes response
-    let salt = saltForRequestedEtype requestedEtype supportedEtypes
-    let saltStr = deriveSaltStr salt realm username
-    match derivedKey requestedEtype password saltStr with
+/// Resolve the etype and send the pre-auth AS-REQ. An explicit etype must appear
+/// in the KDC's supported list; auto-selection (None) is unchecked, as before.
+let private buildAndSendPreAuthAsReq
+    (kdcHost : string)
+    (username : string)
+    (realm : string)
+    (requestedEtype : EncryptionType option)
+    (password : string)
+    (response : byte array)
+    (supportedEtypes : (int * string option) list)
+    : Result<byte array, AuthError> =
+    match requestedEtype with
+    | Some etype when not (List.exists (fun (et, _) -> et = int etype) supportedEtypes) ->
+        UnexpectedError $"KDC does not support requested encryption type {etype}" |> Error
+    | _ ->
+        let etype, saltStr = resolveEtypeSalt requestedEtype supportedEtypes realm username
+        sendPreAuthAsReq kdcHost username realm etype saltStr password response
+
+
+///
+/// Decrypt the AS-REP enc-part and extract the TGT session key for the resolved
+/// etype (no support re-check here; the send step already validated it).
+let private extractTgtSessionKeyFromRep
+    (response : byte array)
+    (requestedEtype : EncryptionType option)
+    (password : string)
+    (realm : string)
+    (username : string)
+    (rep : BerValue)
+    : Result<TgtResult, AuthError> =
+    let etype, saltStr = resolveEtypeSalt requestedEtype (extractSupportedEtypes response) realm username
+    match derivedKey etype password saltStr with
     | Error e -> e |> Error
-    | Ok key -> extractTgtSessionKey rep requestedEtype key saltStr password
+    | Ok key -> extractTgtSessionKey rep etype key saltStr password
 
 
 ///
@@ -608,25 +618,18 @@ let private sendInitialRequest (state : AsExchange) : Result<AsExchange, AuthErr
 ///
 /// Step 2: Send the pre-authenticated AS-REQ (auto or explicit etype).
 let private sendPreAuthRequest (state : AsExchange) : Result<AsExchange, AuthError> =
-    match state.requestedEtype with
-    | None ->
-        let preAuthResp = buildAndSendPreAuthAsReq state.kdcHost state.username state.realm state.password state.initialResponse state.supportedEtypes
-        match preAuthResp with
-        | Error e -> e |> Error
-        | Ok resp -> { state with preAuthResponse = resp } |> Ok
-    | Some etype ->
-        let preAuthResp =
-            buildAndSendPreAuthAsReqWithEtype
-                state.kdcHost
-                state.username
-                state.realm
-                etype
-                state.password
-                state.initialResponse
-                state.supportedEtypes
-        match preAuthResp with
-        | Error e -> e |> Error
-        | Ok resp -> { state with preAuthResponse = resp } |> Ok
+    match
+        buildAndSendPreAuthAsReq
+            state.kdcHost
+            state.username
+            state.realm
+            state.requestedEtype
+            state.password
+            state.initialResponse
+            state.supportedEtypes
+    with
+    | Error e -> e |> Error
+    | Ok resp -> { state with preAuthResponse = resp } |> Ok
 
 
 ///
@@ -635,22 +638,13 @@ let private extractTgtFromState (state : AsExchange) : Result<TgtResult, AuthErr
     match checkPreAuthAsRep state.preAuthResponse with
     | Error e -> e |> Error
     | Ok berRep ->
-        match state.requestedEtype with
-        | None ->
-            extractTgtSessionKeyFromRep
-                state.initialResponse
-                state.password
-                state.realm
-                state.username
-                berRep
-        | Some etype ->
-            extractTgtSessionKeyFromRepWithEtype
-                state.initialResponse
-                etype
-                state.password
-                state.realm
-                state.username
-                berRep
+        extractTgtSessionKeyFromRep
+            state.initialResponse
+            state.requestedEtype
+            state.password
+            state.realm
+            state.username
+            berRep
 
 
 ///
@@ -675,22 +669,22 @@ let private runTgtAcquisition (initial : AsExchange) : Result<TgtResult, AuthErr
 
 
 ///
-/// Build the TGT acquisition pipeline (auto-selects strongest supported etype).
-let private acquireTgt (kdcHost : string) (username : string) (password : string) (realm : string) : Result<TgtResult, AuthError> =
-    initializeAsExchange kdcHost username password realm None
-    |> runTgtAcquisition
-
-
-///
-/// Build the TGT acquisition pipeline with an explicit encryption type.
-let private acquireTgtWithEtype (kdcHost : string) (username : string) (password : string) (realm : string) (requestedEtype : EncryptionType) : Result<TgtResult, AuthError> =
-    initializeAsExchange kdcHost username password realm (Some requestedEtype)
+/// Build the TGT acquisition pipeline for the given etype stance (None =
+/// auto-select strongest supported etype).
+let private acquireTgt
+    (kdcHost : string)
+    (username : string)
+    (password : string)
+    (realm : string)
+    (requestedEtype : EncryptionType option)
+    : Result<TgtResult, AuthError> =
+    initializeAsExchange kdcHost username password realm requestedEtype
     |> runTgtAcquisition
 
 
 let internal getTgt (kdcHost : string) (username : string) (password : string) (realm : string) : Result<TgtResult, AuthError> =
     try
-        acquireTgt kdcHost username password realm
+        acquireTgt kdcHost username password realm None
     with
     | :? SocketException -> KerberosRealmUnreachable |> Error
     | ex -> UnexpectedError $"TGT acquisition failed: {ex.Message}" |> Error
@@ -700,7 +694,7 @@ let internal getTgt (kdcHost : string) (username : string) (password : string) (
 /// Acquire a TGT using a specific encryption type (e.g. AES128 or RC4).
 let internal getTgtWithEtype (kdcHost : string) (username : string) (password : string) (realm : string) (etype : EncryptionType) : Result<TgtResult, AuthError> =
     try
-        acquireTgtWithEtype kdcHost username password realm etype
+        acquireTgt kdcHost username password realm (Some etype)
     with
     | :? SocketException -> KerberosRealmUnreachable |> Error
     | ex -> UnexpectedError $"TGT acquisition failed: {ex.Message}" |> Error
