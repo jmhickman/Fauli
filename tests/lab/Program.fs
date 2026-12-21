@@ -350,8 +350,8 @@ let internal gateShareRead (discovered : string array) (sess : SmbSession) =
 
 // ------------------------------------------------------------- NTLM token tap
 // Loopback-forwarded transports so the NTLM blobs Fauli actually puts on the
-// wire can be captured per transport: Type1 flags at 12, Type2 at 28, Type3
-// at 52 (MS-NLMP 2.2.1.1/2/3).
+// wire can be captured per transport: Type1 flags at 12 (MS-NLMP 2.2.1.1),
+// Type2 flags at 20 (2.2.1.2), Type3 flags at 60 (2.2.1.3).
 
 let tapLog = ResizeArray<string>()
 let tapSeen = System.Collections.Generic.HashSet<string>()
@@ -364,8 +364,8 @@ let private scanNtlm (dir : string) (buf : byte array) (from : int) : int =
         let flagOffset =
             match mt with
             | 1u -> 12
-            | 2u -> 28
-            | 3u -> 52
+            | 2u -> 20
+            | 3u -> 60
             | _ -> -1
         if flagOffset >= 0 && idx + flagOffset + 4 <= buf.Length then
             let fl = BitConverter.ToUInt32(buf, idx + flagOffset)
