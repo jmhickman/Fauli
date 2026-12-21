@@ -672,6 +672,109 @@ let internal runAccount (user : string) : ConnectionHandle option * ConnectionHa
     (gssHandle, smbHandle)
 
 [<STAThread>]
+let internal keyDump (label : string) (s : SmbSession) : unit =
+    printfn "    (KEYDUMP %s sessKey=%s signing=%s encKey=%s decKey=%s preauth=%s)"
+        label (hex s.SessionKey 32)
+        (match s.SigningKey with Some k -> hex k 16 | None -> "none")
+        (match s.Encryption with Some e -> hex e.EncryptionKey 16 | None -> "none")
+        (match s.Encryption with Some e -> hex e.DecryptionKey 16 | None -> "none")
+        (match s.PreauthHash with Some h -> hex h 64 | None -> "none")
+
+let internal kdfCrossCheck () : unit =
+    // Implementation-level KDF equality on FIXED inputs (session keys differ
+    // per run by construction: the KDC mints a fresh TGS session key each
+    // login and NTLM exports a random key, so cross-session hex cannot
+    // match). Feed Fauli's KDF the same base/context the reference client
+    // uses and diff the hex against impacket's KDF_CounterMode.
+    let base_ = Array.init 16 (fun i -> byte i)
+    let ctx = Array.zeroCreate 64
+    let signing = kdfCounterMode base_ (Array.append (Encoding.ASCII.GetBytes "SMBSigningKey") [| 0uy |]) ctx 128
+    match deriveEncryptionKeys SMB311 base_ Aes128Gcm (Some ctx) with
+    | Ok (enc, dec) ->
+        printfn "    (KDFX signing=%s enc=%s dec=%s)" (hex signing 16) (hex enc 16) (hex dec 16)
+    | Error e -> printfn "    (KDFX derive failed %A)" e
+
+let internal replayProbes (user : string) : unit =
+    // Overseer step 2 (keys equal ⇒ sequencing/replay window):
+    //  P-B: two transforms back-to-back on one armed session, single read.
+    //  P-C: UNSIGNED inner transform (isolates inner-CMAC verification).
+    //  P-D: is the connection alive after the RST attempt?
+    let frameFor (s : SmbSession) (msgId : uint64) (sign : bool) : byte array =
+        let path = Encoding.Unicode.GetBytes(sprintf "\\\\%s\\it" dcHost)
+        let body =
+            Array.concat [| le16 9us; le16 0us; le16 72us; le16 (uint16 path.Length); path |]
+        let unsigned = Array.append (buildSmb2Header 3us msgId s.SessionId 0u 1us) body
+        let inner =
+            match sign, s.SigningKey with
+            | true, Some sk -> signMessage (toSigningDialect s.Dialect) s.SessionKey (Some sk) unsigned
+            | _ -> unsigned
+        match s.Encryption with
+        | Some e -> encryptSmbMessage e s.SessionId inner
+        | None -> unsigned
+    let sendRecv (s : SmbSession) (frames : byte array list) : string =
+        try
+            for f in frames do
+                let w = wrapNetbiosMessage f
+                s.Stream.Write(w, 0, w.Length)
+            s.Stream.Flush()
+            let r = readNetbiosMessage s.Stream
+            sprintf "resp len=%d head=%s" r.Length (hex r 24)
+        with e -> sprintf "dead: %s" e.Message
+    match authenticate (mkRequestEnc ConnectionType.SMB user) with
+    | Ok { connection = AuthSmb s } ->
+        printfn "    (REPLAY P-B double-send: %s)"
+            (sendRecv s [ frameFor s (s.NextMessageId + 1UL) true
+                          frameFor s (s.NextMessageId + 2UL) true ])
+    | _ -> printfn "    (REPLAY P-B: no session)"
+    match authenticate (mkRequestEnc ConnectionType.SMB user) with
+    | Ok { connection = AuthSmb s } ->
+        printfn "    (REPLAY P-C unsigned-inner: %s)"
+            (sendRecv s [ frameFor s (s.NextMessageId + 1UL) false ])
+    | _ -> printfn "    (REPLAY P-C: no session)"
+    match authenticate (mkRequestEnc ConnectionType.SMB user) with
+    | Ok { connection = AuthSmb s } ->
+        // P-D: plaintext signed first (proves the session works), then the
+        // transform, then another plaintext signed — does anything survive?
+        let plain = frameFor s (s.NextMessageId + 1UL) true
+        let signedPlain =
+            let path = Encoding.Unicode.GetBytes(sprintf "\\\\%s\\it" dcHost)
+            let body =
+                Array.concat [| le16 9us; le16 0us; le16 72us; le16 (uint16 path.Length); path |]
+            let unsigned = Array.append (buildSmb2Header 3us (s.NextMessageId + 1UL) s.SessionId 0u 1us) body
+            match s.SigningKey with
+            | Some sk -> signMessage (toSigningDialect s.Dialect) s.SessionKey (Some sk) unsigned
+            | None -> unsigned
+        ignore plain
+        let r1 = sendRecv s [ signedPlain ]
+        let tf = frameFor s (s.NextMessageId + 2UL) true
+        let r2 =
+            try
+                let w = wrapNetbiosMessage tf
+                s.Stream.Write(w, 0, w.Length)
+                s.Stream.Flush()
+                let r = readNetbiosMessage s.Stream
+                sprintf "transform resp len=%d head=%s" r.Length (hex r 24)
+            with e -> sprintf "transform dead: %s" e.Message
+        let r3 =
+            try
+                let sp2 =
+                    let path = Encoding.Unicode.GetBytes(sprintf "\\\\%s\\it" dcHost)
+                    let body =
+                        Array.concat [| le16 9us; le16 0us; le16 72us; le16 (uint16 path.Length); path |]
+                    let unsigned = Array.append (buildSmb2Header 3us (s.NextMessageId + 3UL) s.SessionId 0u 1us) body
+                    let inner =
+                        match s.SigningKey with
+                        | Some sk -> signMessage (toSigningDialect s.Dialect) s.SessionKey (Some sk) unsigned
+                        | None -> unsigned
+                    wrapNetbiosMessage inner
+                s.Stream.Write(sp2, 0, sp2.Length)
+                s.Stream.Flush()
+                let r = readNetbiosMessage s.Stream
+                sprintf "post-RST plaintext resp len=%d" r.Length
+            with e -> sprintf "post-RST plaintext dead: %s" e.Message
+        printfn "    (REPLAY P-D: %s | %s | %s)" r1 r2 r3
+    | _ -> printfn "    (REPLAY P-D: no session)"
+
 let main () =
     let sw = Diagnostics.Stopwatch.StartNew()
     gateType1Flags ()
@@ -696,6 +799,20 @@ let main () =
     match lowSmb with
     | Some (AuthSmb s) -> gateShareRead shares s
     | _ -> gate "SMB share read as ad-test-low (tree connect)" "authenticated SMB session" "no session" false
+
+    // Cross-implementation key-equality data (overseer step 1) + replay
+    // window probes (step 2). Data lines, not gates.
+    match adminSmb with
+    | Some (AuthSmb s) -> keyDump "admin-kerb" s
+    | _ -> printfn "    (KEYDUMP admin-kerb: no session)"
+    match lowSmb with
+    | Some (AuthSmb s) -> keyDump "low-kerb" s
+    | _ -> printfn "    (KEYDUMP low-kerb: no session)"
+    match handleSmb dc false (ntlmParams "ad-test-low") with
+    | Ok { connection = AuthSmb s } -> keyDump "low-ntlm" s
+    | _ -> printfn "    (KEYDUMP low-ntlm: no session)"
+    kdfCrossCheck ()
+    replayProbes "ad-test-low"
 
     let passed = results |> Seq.filter snd |> Seq.length
     printfn "\n=== summary: %d/%d gates passed in %ds ===" passed results.Count (sw.Elapsed.Seconds)
