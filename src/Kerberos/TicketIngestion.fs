@@ -452,16 +452,15 @@ let private readKeyLength (keyType : uint16) (r2 : CcacheReader) : Result<Key * 
     | Ok (keyLen, r3) -> readKeyValue keyType keyLen r3
 
 
-let private skipDuplicateEtype (keyType : uint16) (r1 : CcacheReader) : Result<Key * CcacheReader, TicketParseError> =
-    match ccacheReadUint16 r1 with
-    | Error e -> e |> Error
-    | Ok (_, r2) -> readKeyLength keyType r2
-
-
+///
+/// Parse a KeyBlockV4: enctype appears ONCE in version 4. The duplicate enctype
+/// is version-3-only (MIT doc/formats/ccache_file_format.rst: "enctype (16 bits)
+/// [repeated twice in version 3]"); this reader rejects other versions at the
+/// version gate (parseCcacheVersioned), so the duplicate is never consumed here.
 let private ccacheReadKeyBlockV4 (r : CcacheReader) : Result<Key * CcacheReader, TicketParseError> =
     match ccacheReadUint16 r with
     | Error e -> e |> Error
-    | Ok (keyType, r1) -> skipDuplicateEtype keyType r1
+    | Ok (keyType, r1) -> readKeyLength keyType r1
 
 
 ///
@@ -865,10 +864,11 @@ let private writeKrbtgtPrincipal (w : CcacheWriter) (realm : string) : unit =
 
 
 ///
-/// Write KeyBlockV4 for the TGT session key.
+/// Write KeyBlockV4 for the TGT session key: enctype appears ONCE in version 4
+/// (the duplicate is version-3-only; see the reader comment at
+/// ccacheReadKeyBlockV4).
 let private writeSessionKeyBlock (w : CcacheWriter) (tgt : TgtResult) : unit =
     let keyBytes = tgt.sessionKey.contents
-    writeUint16BE w (uint16 tgt.sessionKeyType)
     writeUint16BE w (uint16 tgt.sessionKeyType)
     writeUint16BE w (uint16 keyBytes.Length)
     writeBytes w keyBytes

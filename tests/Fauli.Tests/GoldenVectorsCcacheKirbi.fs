@@ -56,8 +56,11 @@ let ``MIT v4_principal_only fixture rejected with InvalidCcacheFormat (no creden
     expectError "v4 principal-only fixture" (parseCcache mitV4)
 
 // ---------------------------------------------------------------------------
-// Cross-implementation full-credential v4 ccache (MIT grammar; keyblock
-// enctype appears ONCE in version 4 — it is duplicated only in version 3).
+// Cross-implementation MIT-grammar v4 ccache (MIT doc/formats/
+// ccache_file_format.rst: "enctype (16 bits) [repeated twice in version 3]" —
+// provenance for the double-enctype fix: the duplication is version 3 only,
+// enctype appears ONCE in version 4). Pinned as a skipped defect at d52bb34,
+// converted to a passing vector by the Stage 4 fix (owner ruling, plan rev 5).
 // ---------------------------------------------------------------------------
 let private ccFull =
     unhex (
@@ -69,7 +72,7 @@ let private ccFull =
        + "55555555555555555555555567748580677485806775d700677dc00001e1"
        + "00000000000000000000000000000b5449434b4554425954455300000000")
 
-[<Fact(Skip = "CONFIRMED-DEFERRED-DEFECT (overseer-confirmed against MIT doc/formats/ccache_file_format.rst: \"enctype (16 bits) [repeated twice in version 3]\" - the duplication is version 3 only). Fauli ccacheReadKeyBlockV4.skipDuplicateEtype consumes a second enctype field in v4, so a real MIT v4 ccache is rejected with InvalidCcacheFormat. Expected: Ok user@EXAMPLE.COM -> krbtgt, keytype 18, key 55*32, endtime 2025-01-02, ticket TICKETBYTES. Actual: Error InvalidCcacheFormat. Fix is a wire-visible format change (writer must stop duplicating too); deferred pending owner decision.")>]
+[<Fact>]
 let ``cross-implementation MIT-grammar v4 ccache parses to published-layout fields`` () =
     match parseCcache ccFull with
     | Ok cred ->
@@ -82,6 +85,35 @@ let ``cross-implementation MIT-grammar v4 ccache parses to published-layout fiel
         Assert.Equal(DateTime(2025, 1, 2, 0, 0, 0, DateTimeKind.Utc), cred.endtime.Value)
         Assert.Equal("5449434b45544259544553", cred.ticketBytes |> toHex) // "TICKETBYTES"
     | Error e -> failwith $"parseCcache rejected a valid MIT-grammar v4 ccache: {e}"
+
+
+// Self-consistency with a wire pin: writeCcache must emit the v4 keyblock with
+// the enctype ONCE (00 12 00 20 before 32*0x55 key bytes; the pre-fix writer
+// emitted 00 12 00 12 00 20). Provenance: MIT ccache_file_format.rst, the
+// duplicate enctype is version 3 only.
+[<Fact>]
+let ``writeCcache emits a single-enctype v4 keyblock and round-trips through parseCcache`` () =
+    let tgt : TgtResult =
+        { TgtResult.ticketBytes = [| 0x01uy; 0x02uy; 0x03uy |]
+          sessionKey =
+            { enctype = EncryptionType.AES256_CTS_HMAC_SHA1_96
+              contents = Array.init 32 (fun _ -> 0x55uy) }
+          sessionKeyType = 18
+          cname = None
+          crealm = Some "ROUNDTRIP.COM"
+          serverTime = None }
+    let written = writeCcache tgt
+    let hex = toHex written
+    Assert.True(hex.Contains "001200205555", "keyblock must be enctype-once: 00 12 00 20 then key bytes")
+    Assert.False(hex.Contains "00120012", "duplicate v3 enctype must not appear in a v4 keyblock")
+    match parseCcache written with
+    | Ok cred ->
+        Assert.Equal("ROUNDTRIP.COM", cred.clientRealm)
+        Assert.Equal<string list>([ "krbtgt"; "ROUNDTRIP.COM" ], cred.serverName)
+        Assert.Equal(EncryptionType.AES256_CTS_HMAC_SHA1_96, cred.sessionKey.enctype)
+        Assert.Equal(String('5', 64), cred.sessionKey.contents |> toHex)
+        Assert.Equal("010203", cred.ticketBytes |> toHex)
+    | Error e -> failwith $"writeCcache output failed to round-trip through parseCcache: {e}"
 
 // ---------------------------------------------------------------------------
 // Cross-implementation kirbi, RFC 4120 section 5.3 ASN.1 verbatim:
