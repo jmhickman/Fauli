@@ -39,7 +39,8 @@ type SmbSessionState =
       dialect : uint16
       sessionKey : byte array
       signingKey : byte array option
-      encryption : SmbEncryption option }
+      encryption : SmbEncryption option
+      preauthHash : byte array option }
 
 
 ///
@@ -607,7 +608,8 @@ let private finalizeSessionState (state : SmbNegotiateState) (values : SessionFi
               dialect = state.dialect
               sessionKey = values.sessionKey
               signingKey = derivedKey
-              encryption = encOpt }
+              encryption = encOpt
+              preauthHash = values.preauthOpt }
             |> Ok
 
 
@@ -728,10 +730,18 @@ let private smbKerberosSessionSetup (state : SmbNegotiateState) (authParams : Ke
     let preauthAfterReq = preauthAfterSessionSetupRequest state smb2Request
     let response = sendRaw state.stream smb2Request
     let sessionId, status, blobOpt, sessionFlags = parseSessionSetupResponse response
+    // MS-SMB2 3.1.1.4: cipher/signing keys derive from the
+    // PreauthIntegrityHashValue AFTER the full SESSION_SETUP exchange —
+    // the response folds in too (lab finding 2026-12-21: omitting it made
+    // the DC RST every AES-128-GCM transform).
+    let preauthFinal =
+        match state.dialect = Fauli.Constants.smbDialect311 with
+        | true -> preauthUpdate preauthAfterReq response
+        | false -> preauthAfterReq
     
     match status with
     | s when s = ntStatusSuccess || s = ntStatusMoreProcessing ->
-        finalizeKerberosSession state sessionId s blobOpt sessionFlags keyBytes sessionKey preauthAfterReq
+        finalizeKerberosSession state sessionId s blobOpt sessionFlags keyBytes sessionKey preauthFinal
     | _ ->
         ProtocolAuthenticationRejected |> Error
 
@@ -783,14 +793,16 @@ let private preferSessionId (sessionId3 : uint64) (sessionId1 : uint64) : uint64
 
 
 ///
-/// SMB 3.1.1 NTLM preauth: nego + Type1 req + Type1 resp + Type3 req.
-let private ntlmPreauthOpt (state : SmbNegotiateState) (req1 : byte array) (resp1 : byte array) (req3 : byte array) : byte array option =
+/// SMB 3.1.1 NTLM preauth: nego + Type1 req + Type1 resp + Type3 req +
+/// Type3 resp (the response folds in before key derivation, 3.1.1.4).
+let private ntlmPreauthOpt (state : SmbNegotiateState) (req1 : byte array) (resp1 : byte array) (req3 : byte array) (resp3 : byte array) : byte array option =
     match state.dialect = Fauli.Constants.smbDialect311 with
     | true ->
         state.preauthHash
         |> foldPreauth req1
         |> foldPreauth resp1
         |> foldPreauth req3
+        |> foldPreauth resp3
         |> Some
     | false -> None
 
@@ -811,7 +823,7 @@ let private continueNtlmAfterType3 (setup : NtlmSetup) (type3 : NtlmType3) : Res
         finalizeSessionState setup.state
             { sessionId = preferSessionId sessionId3 setup.sessionId1
               sessionKey = truncateSessionKey type3.ntlmV2.exportedSessionKey
-              preauthOpt = ntlmPreauthOpt setup.state setup.req1 setup.resp1 req3
+              preauthOpt = ntlmPreauthOpt setup.state setup.req1 setup.resp1 req3 resp3
               sessionFlags = sessionFlags }
 
 
@@ -918,6 +930,7 @@ let private buildSmbSession (negotiateState : SmbNegotiateState) (sessionState :
       SessionKey = sessionState.sessionKey
       SigningKey = sessionState.signingKey
       Encryption = sessionState.encryption
+      PreauthHash = sessionState.preauthHash
       NextMessageId = nextMessageIdAfterSetup authParams }
 
 

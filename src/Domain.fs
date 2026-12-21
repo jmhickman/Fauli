@@ -207,6 +207,9 @@ type SmbSession =
       SessionKey : byte array
       SigningKey : byte array option
       Encryption : SmbEncryption option
+      /// SMB 3.1.1 PreauthIntegrityHashValue at session-setup completion —
+      /// the KDF context for SigningKey/Encryption; None on older dialects.
+      PreauthHash : byte array option
       NextMessageId : uint64 }
 
 
