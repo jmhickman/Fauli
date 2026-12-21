@@ -33,14 +33,18 @@ let private peerOf (enc : SmbEncryption) : SmbEncryption =
       DecryptionKey = enc.EncryptionKey }
 
 [<Fact>]
-let ``GCM transform header carries Flags=1 EncryptionAlgorithm=2 and a 12-byte nonce`` () =
+let ``GCM transform header carries Flags=1 (ENCRYPTED) and a 12-byte nonce`` () =
     let enc = encryptionFor Aes128Gcm
     let msg = Array.init 64 byte
     let pkt = encryptSmbMessage enc 0x1122334455667788UL msg
 
     Assert.Equal(0xFDuy, pkt.[0])
     Assert.Equal<byte>([| 0uy; 0uy |], pkt.[40 .. 41]) // reserved zeros (impacket-on-the-wire pin)
-    Assert.Equal<byte>([| 0x02uy; 0x00uy |], pkt.[42 .. 43]) // AES-128-GCM
+    // Offset 42 is FLAGS, not a cipher id: SMB2_TF_FLAGS_ENCRYPTED = 1
+    // for every suite. The old "2 = AES-128-GCM" reading was an artifact
+    // of CCM's cipher id (1) numerically equaling the flag; Samba 4.24
+    // closes the connection on any frame carrying 2 there (2026-12-21).
+    Assert.Equal<byte>([| 0x01uy; 0x00uy |], pkt.[42 .. 43]) // SMB2_TF_FLAGS_ENCRYPTED
     // Nonce field is 16 bytes; GCM fills exactly the first 12, rest zero.
     Assert.Equal<byte>([| 0uy; 0uy; 0uy; 0uy |], pkt.[32 .. 35])
     Assert.Equal(0x1122334455667788UL, System.BitConverter.ToUInt64(pkt, 44))

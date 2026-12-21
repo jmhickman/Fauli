@@ -188,13 +188,18 @@ let private buildTransformHeaderSkeleton (nonce16 : byte array) (plainLen : int)
     Array.Copy(Fauli.Constants.smbTransformHeaderMagic, 0, h, 0, 4)  // 0xFD + "SMB"
     Array.Copy(nonce16, 0, h, 20, 16)
     Array.Copy(le32 (uint32 plainLen), 0, h, 36, 4)
-    // Offset 40-41 are reserved ZERO and 42-43 carry the EncryptionAlgorithm
-    // CipherId — byte-verified against a Windows-accepted impacket transform
-    // (FD534D42 ... 00000000 0000 0001 ...; lab, 2026-12-21). Writing
-    // Flags=1 at 40 got our transforms RST by the DC.
+    // Offset 40-41 reserved zero; offset 42 = Flags (2 bytes),
+    // SMB2_TF_FLAGS_ENCRYPTED = 0x0001 — confirmed against Samba's own
+    // transform writer (libcli/smb/smb2_constants.h SMB2_TF_FLAGS at 0x2A
+    // = 42, SMB2_TF_FLAGS_ENCRYPTED 0x0001; 2026-12-21). The earlier
+    // "CipherId at 42" reading was an artifact: on the DC every accepted
+    // frame was AES-128-CCM whose CipherId (1) NUMERICALLY EQUALS the
+    // ENCRYPTED flag, so the two readings were indistinguishable. A GCM
+    // server (Samba 4.24, 127.0.0.2) closes the connection on any frame
+    // carrying 2 there — the flag, not a cipher id.
     Array.Copy(le16 flagsOrAlg, 0, h, 42, 2)
     Array.Copy(le64 sessionId, 0, h, 44, 8)
-    
+
     h
 
 
@@ -221,7 +226,7 @@ let encryptSmbMessage (encryption : SmbEncryption) (sessionId : uint64) (plainSm
     // EncryptionAlgorithm field (TRANSFORM_HEADER offset 42) carries the
     // negotiated CipherId: 1 for AES-128-CCM, 2 for AES-128-GCM (MS-SMB2
     // 2.2.41); GCM frames use a 12-byte nonce with AesGcm.
-    let flagsOrAlg = cipherIdOf encryption.Cipher
+    let flagsOrAlg = transformFlagEncrypted
     let header = buildTransformHeaderSkeleton nonce16 plainSmb2.Length flagsOrAlg sessionId
     let aad = transformAad header
     let ciphertext = Array.zeroCreate<byte> plainSmb2.Length
