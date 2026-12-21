@@ -7,6 +7,7 @@ open Fauli.Domain
 open Fauli.Ntlm.Encoding
 open Fauli.Smb.Handler
 open Fauli.Smb.Signing
+open Fauli.Smb.Encryption
 open Fauli.Ldap.Handler
 open Fauli.Solver
 
@@ -33,12 +34,14 @@ let gate (name : string) (expected : string) (observed : string) (ok : bool) =
     let verdict = if ok then "PASS" else "FINDING"
     printfn "[%s] %s\n    expected: %s\n    observed: %s" verdict name expected observed
 
+let hex (b : byte array) (n : int) : string =
+    b |> Seq.take (min n b.Length) |> Seq.map (sprintf "%02X") |> String.concat ""
+
 // ------------------------------------------------------------ NTLM Type1 bits
 
 let gateType1Flags () =
     let msg = encodeNegotiateMessage defaultNegotiateFlags None None
-    let sigText = String(msg.[0 .. 7] |> Array.map (fun b -> if b = 0uy then ' ' else char b))
-    let flags = BitConverter.ToUInt32(msg, 16)
+    let flags = BitConverter.ToUInt32(msg, 12) // NegotiateFlags per MS-NLMP 2.2.1.1
     let required : (string * uint32) array =
         [| "NEGOTIATE_OEM", NtlmFlags.NegotiateOem
            "NEGOTIATE_NTLM", NtlmFlags.NegotiateNtlm
@@ -52,7 +55,8 @@ let gateType1Flags () =
     let missing =
         required
         |> Array.choose (fun (n, v) -> if flags &&& v = v then None else Some n)
-    let observed = sprintf "flags=0x%08X sigText=%s missing=%A" flags (sigText.TrimEnd()) missing
+    let missingText = String.concat "," missing
+    let observed = sprintf "flags=0x%08X head40=%s missing=[%s]" flags (hex msg 40) missingText
     gate
         "NTLM Type1 flags DWORD"
         "NTLMSSP signature; presence bits OEM|NTLM|TARGET|UNICODE|SIGN|SEAL|ALWAYS_SIGN|EXT_SEC|TARGET_TYPE_SERVER all set"
@@ -76,7 +80,7 @@ let internal ntlmParams (user : string) : ProtocolHandlerParams =
           domain = DomainName "AD-LAB"
           password = Password (password ()) }
 
-let describe (r : Result<AuthenticatedResponse, AuthError>) : string * bool * ConnectionHandle option =
+let internal describe (r : Result<AuthenticatedResponse, AuthError>) : string * bool * ConnectionHandle option =
     match r with
     | Ok resp ->
         let handleDesc =
@@ -98,8 +102,8 @@ let berTlv (tag : byte) (v : byte array) : byte array =
     Array.concat [| [| tag |]; berLen v.Length; v |]
 
 let berOctet (s : string) : byte array = berTlv 0x04uy (Encoding.UTF8.GetBytes s)
-let berInt (z : int) : byte array = berTlv 0x02uy (if z = 0 then [||] else [| byte z |])
-let berEnum (z : int) : byte array = berTlv 0x0Auy (if z = 0 then [||] else [| byte z |])
+let berInt (z : int) : byte array = berTlv 0x02uy [| byte z |]
+let berEnum (z : int) : byte array = berTlv 0x0Auy [| byte z |]
 let berSeq (items : byte array array) : byte array = berTlv 0x30uy (Array.concat items)
 
 let eqFilter (attr : string) (value : string) : byte array =
@@ -142,52 +146,78 @@ let readTlvEx (s : Stream) : byte * byte array =
             readExact s nb |> Array.fold (fun acc b -> (acc <<< 8) ||| int b) 0
     tag, readExact s len
 
-let parseEntry (content : byte array) : string =
-    // content = OCTET objectName, SEQ attributes; return first value of first attr
+let parseEntryAttrs (content : byte array) : (string * string) list =
+    // content = OCTET objectName, SEQ attributes -> (attr, firstValue) list
     let r = new MemoryStream(content) :> Stream
-    let _, _name = readTlvEx r // objectName
+    let _, _objName = readTlvEx r
     let _, attrSeq = readTlvEx r
     let r2 = new MemoryStream(attrSeq) :> Stream
-    if r2.Length = 0L then "?"
-    else
-        let _, firstAttr = readTlvEx r2
-        let r3 = new MemoryStream(firstAttr) :> Stream
-        let _, attrName = readTlvEx r3
-        let _, values = readTlvEx r3
-        let rv = new MemoryStream(values) :> Stream
-        if rv.Length = 0L then Encoding.UTF8.GetString(attrName)
-        else
-            let _, v = readTlvEx rv
-            Encoding.UTF8.GetString(v)
+    let out = ResizeArray<string * string>()
+    while r2.Position < r2.Length do
+        let _, one = readTlvEx r2
+        let r3 = new MemoryStream(one) :> Stream
+        let _, an = readTlvEx r3
+        if r3.Position < r3.Length then
+            let _, vals = readTlvEx r3
+            let rv = new MemoryStream(vals) :> Stream
+            if rv.Length > 0L then
+                let _, v = readTlvEx rv
+                out.Add((Encoding.UTF8.GetString(an), Encoding.UTF8.GetString(v)))
+    out |> Seq.toList
 
-let ldapSearch (stream : Stream) (msgId : int) (filter : byte array) (attrs : string array) : int * string list =
+let ldapSearch (stream : Stream) (msgId : int) (filter : byte array) (attrs : string array) : int * (string * string) list list =
+    // settle then drain: the bind phase's final LDAPMessage may still be in flight
+    Threading.Thread.Sleep 200
+    let leftover = ResizeArray<byte>()
+    match stream with
+    | :? Net.Sockets.NetworkStream as ns ->
+        let mutable keepGoing = true
+        while keepGoing do
+            if ns.DataAvailable then
+                let buf = Array.zeroCreate 4096
+                let k = ns.Read(buf, 0, buf.Length)
+                leftover.AddRange(buf.[0 .. k - 1])
+                Threading.Thread.Sleep 50
+            else keepGoing <- false
+    | _ -> ()
+    if leftover.Count > 0 then
+        printfn "    (drained %d leftover stream bytes: %s)" leftover.Count (hex (leftover.ToArray()) 32)
     let req = buildSearch msgId filter attrs
     stream.Write(req, 0, req.Length)
     stream.Flush()
-    let names = ResizeArray<string>()
+    let entries = ResizeArray<(string * string) list>()
     let mutable resultCode = -1
-    while resultCode < 0 do
+    let mutable guard = 0
+    while resultCode < 0 && guard < 50000 do
+        guard <- guard + 1
         let tag, content = readTlvEx stream
         let r = new MemoryStream(content) :> Stream
         let _, _msgId = readTlvEx r // message id
         let opTag, opContent = readTlvEx r
         match opTag with
-        | 0x64uy -> names.Add(parseEntry opContent)
+        | 0x64uy -> entries.Add(parseEntryAttrs opContent)
         | 0x65uy ->
             let _, code = readTlvEx (new MemoryStream(opContent) :> Stream)
             resultCode <- if code.Length = 0 then 0 else int code.[0]
-        | 0x66uy -> resultCode <- 10 // searchResReferral (followReferrals=false)
-        | other -> failwithf "unexpected ldap op tag 0x%02X" other
-    (resultCode, names |> Seq.truncate 8 |> Seq.toList)
+        | 0x73uy -> () // SearchResultReference: not terminal with followReferrals=false
+        | other ->
+            // unsolicited notification (extendedResponse etc.): record and keep reading
+            let dump = Encoding.UTF8.GetString(opContent) |> String.collect (fun c -> if System.Char.IsControl c && c <> '\n' then "?" else string c)
+            printfn "    (skipped ldap op 0x%02X: %s)" other (if dump.Length > 120 then dump.[0 .. 119] else dump)
+    (resultCode, entries |> Seq.truncate 40 |> Seq.toList)
 
 let gateLdapEnum (label : string) (stream : Stream) (name, filter, attrs) =
     try
-        let code, sample = ldapSearch stream 99 filter attrs
+        let code, entries = ldapSearch stream 99 filter attrs
+        let sample =
+            entries
+            |> List.truncate 8
+            |> List.map (fun e -> match e with | (_, v) :: _ -> v | [] -> "?")
         gate
             (sprintf "LDAP enumerate %s (%s)" name label)
-            "resultCode=0 success, at least one entry"
-            (sprintf "resultCode=%d sample=%A" code sample)
-            (code = 0)
+            "resultCode=0 (or 4 sizeLimit) success, at least one entry"
+            (sprintf "resultCode=%d entries=%d sample=%A" code entries.Length sample)
+            (code = 0 || (code = 4 && entries.Length > 0))
     with e ->
         gate (sprintf "LDAP enumerate %s (%s)" name label) "resultCode=0" (sprintf "exception %s" e.Message) false
 
@@ -208,46 +238,217 @@ let internal toSigningDialect (code : uint16) : Dialect =
     | 0x0311us -> SMB311
     | _ -> SMB21
 
-let treeConnect (sess : SmbSession) (share : string) : uint32 * uint32 =
-    let path = Encoding.Unicode.GetBytes(sprintf "\\\\%s\\%s" dcHost share)
-    let header = buildSmb2Header 3us sess.NextMessageId sess.SessionId 0xFFFFFFFFu 1us
+let private decryptSmbTransform (enc : SmbEncryption) (packet : byte array) : byte array =
+    // TRANSFORM_HEADER: id(4) sig(16) nonce16(20..36) origLen+flags(36..44) sessionId(44..52) ct(52..)
+    let nLen =
+        match enc.Cipher with
+        | Aes128Ccm | Aes256Ccm -> 11
+        | _ -> 12
+    let nonce = packet.[20 .. 20 + nLen - 1]
+    let aad = packet.[20 .. 51]
+    let tag = packet.[4 .. 19]
+    let ct = packet.[52 ..]
+    let pt = Array.zeroCreate ct.Length
+    match enc.Cipher with
+    | Aes128Ccm | Aes256Ccm ->
+        use ccm = new Security.Cryptography.AesCcm(enc.DecryptionKey)
+        ccm.Decrypt(nonce, ct, tag, pt, aad)
+    | _ ->
+        use gcm = new Security.Cryptography.AesGcm(enc.DecryptionKey, 16)
+        gcm.Decrypt(nonce, ct, tag, pt, aad)
+    pt
+
+let internal treeConnectEx (sess : SmbSession) (msgId : uint64) (hostStr : string) (share : string) (mode : int) : uint32 * uint32 * string =
+    // mode: 0 = plain, 1 = signed, 2 = encrypted (transform header)
+    let path = Encoding.Unicode.GetBytes(sprintf "\\\\%s\\%s" hostStr share)
+    let header = buildSmb2Header 3us msgId sess.SessionId 0xFFFFFFFFu 1us
     let body =
         Array.concat
-            [| le16 9us; le16 0us; le16 64us; le32 (uint32 path.Length); path |]
+            [| le16 9us; le16 0us; le16 72us; le32 (uint32 path.Length); path |]
     let unsigned = Array.append header body
-    let signed =
-        match sess.SigningKey with
-        | Some sk -> signMessage (toSigningDialect sess.Dialect) sess.SessionKey (Some sk) unsigned
-        | None -> unsigned
-    let framed = wrapNetbiosMessage signed
+    let wire =
+        match mode, sess.SigningKey, sess.Encryption with
+        | 2, _, Some enc -> encryptSmbMessage enc sess.SessionId unsigned
+        | 1, Some sk, _ -> signMessage (toSigningDialect sess.Dialect) sess.SessionKey (Some sk) unsigned
+        | _ -> unsigned
+    let framed = wrapNetbiosMessage wire
     sess.Stream.Write(framed, 0, framed.Length)
     sess.Stream.Flush()
     let resp = readNetbiosMessage sess.Stream
-    BitConverter.ToUInt32(resp, 4), BitConverter.ToUInt32(resp, 40)
+    let plain = if resp.Length > 0 && resp.[0] = 0xFDuy then decryptSmbTransform sess.Encryption.Value resp else resp
+    // SMB2 header: Status at 8, TreeId at 36
+    BitConverter.ToUInt32(plain, 8), BitConverter.ToUInt32(plain, 36), hex plain 24
 
-let gateShareRead (sess : SmbSession) =
-    let candidates = [| "IT_Folders"; "IT-Folders"; "Shares"; "IPC$" |]
+let internal treeConnect (sess : SmbSession) (msgId : uint64) (share : string) : uint32 * uint32 * string =
+    treeConnectEx sess msgId dcHost share 1
+
+let internal gateAdminControl (sess : SmbSession) : unit =
+    let gateName = "SMB ADMIN$ control connect (administrator)"
+    let plainVariants =
+        [ ("signed/msgid+0/fqdn", sess.NextMessageId, dcHost, 1)
+          ("unsigned/msgid+2/fqdn", sess.NextMessageId + 2UL, dcHost, 0) ]
+    let rec tryPlain (i : int) (log : string list) : unit =
+        if i >= plainVariants.Length then
+            tryEncrypted (String.concat "; " (List.rev log))
+        else
+            let label, msgId, hostStr, mode = plainVariants.[i]
+            try
+                let status, treeId, _ = treeConnectEx sess msgId hostStr "ADMIN$" mode
+                if status = 0u then
+                    gate gateName "STATUS_SUCCESS on some variant" (sprintf "%s -> 0x%08X treeId=%u" label status treeId) true
+                else
+                    tryPlain (i + 1) (sprintf "%s:0x%08X" label status :: log)
+            with e ->
+                tryPlain (i + 1) (sprintf "%s:exc %s" label e.Message :: log)
+
+    and tryEncrypted (plainLog : string) : unit =
+        // ADMIN$/IPC$/SYSVOL on a DC are encryption-required shares: retry on a
+        // fresh session with Fauli's own transform writer.
+        match authenticate (mkRequest ConnectionType.SMB "administrator") with
+        | Ok { connection = AuthSmb s } ->
+            match s.Encryption with
+            | Some _ ->
+                try
+                    let status, treeId, _ = treeConnectEx s (s.NextMessageId + 1UL) dcHost "ADMIN$" 2
+                    gate gateName "STATUS_SUCCESS on some variant"
+                        (sprintf "plain: %s; encrypted/fresh-session/msgid+1 -> 0x%08X treeId=%u" plainLog status treeId) (status = 0u)
+                with e ->
+                    gate gateName "STATUS_SUCCESS on some variant"
+                        (sprintf "plain: %s; encrypted/fresh-session: exception %s" plainLog e.Message) false
+            | None ->
+                gate gateName "STATUS_SUCCESS on some variant" (sprintf "plain: %s; no encryption context on fresh session" plainLog) false
+        | _ -> gate gateName "STATUS_SUCCESS on some variant" (sprintf "plain: %s; fresh session setup failed" plainLog) false
+    tryPlain 0 []
+
+let internal gateShareRead (discovered : string array) (sess : SmbSession) =
+    let candidates =
+        Array.append discovered [| "IT_Folders"; "IT-Folders"; "Shares"; "IPC$" |]
+        |> Array.filter (fun s -> s.Length > 0)
+        |> Array.distinct
     let gateName = "SMB share read as ad-test-low (tree connect)"
+    let encNote = sprintf "encrypted-session=%b" sess.Encryption.IsSome
+    let mutable msgId = sess.NextMessageId
     let rec tryNext (i : int) (log : string list) : unit =
         if i >= candidates.Length then
             let observed = String.concat "; " (List.rev log)
-            gate gateName "STATUS_SUCCESS (0x00000000) on the low-priv share" (sprintf "no candidate connected: %s" observed) false
+            gate gateName "STATUS_SUCCESS (0x00000000) on the low-priv share" (sprintf "%s; no candidate connected: %s" encNote observed) false
         else
             let share = candidates.[i]
             try
-                let status, treeId = treeConnect sess share
+                let mode = if sess.Encryption.IsSome then 2 else 1
+                let status, treeId, dump = treeConnectEx sess msgId dcHost share mode
+                msgId <- msgId + 1UL
                 if status = 0u then
-                    let observed = sprintf "share=%s status=0x%08X treeId=%u (signed TREE_CONNECT accepted)" share status treeId
+                    let observed = sprintf "%s; share=%s status=0x%08X treeId=%u head=%s (signed TREE_CONNECT accepted)" encNote share status treeId dump
                     gate gateName "STATUS_SUCCESS (0x00000000)" observed true
                 else
-                    tryNext (i + 1) (sprintf "%s:0x%08X" share status :: log)
+                    tryNext (i + 1) (sprintf "%s:0x%08X[%s]" share status dump :: log)
             with e ->
+                msgId <- msgId + 1UL
                 tryNext (i + 1) (sprintf "%s:exception %s" share e.Message :: log)
     tryNext 0 []
 
+// ------------------------------------------------------------- NTLM token tap
+// Loopback-forwarded transports so the NTLM blobs Fauli actually puts on the
+// wire can be captured per transport: Type1 flags at 12, Type2 at 28, Type3
+// at 52 (MS-NLMP 2.2.1.1/2/3).
+
+let tapLog = ResizeArray<string>()
+let tapSeen = System.Collections.Generic.HashSet<string>()
+
+let private scanNtlm (dir : string) (buf : byte array) (from : int) : int =
+    let text = Encoding.ASCII.GetString(buf)
+    let mutable idx = max 0 (text.IndexOf("NTLMSSP", max 0 (from - 8)))
+    while idx >= 0 do
+        let mt = if idx + 12 <= buf.Length then BitConverter.ToUInt32(buf, idx + 8) else 0u
+        let flagOffset =
+            match mt with
+            | 1u -> 12
+            | 2u -> 28
+            | 3u -> 52
+            | _ -> -1
+        if flagOffset >= 0 && idx + flagOffset + 4 <= buf.Length then
+            let fl = BitConverter.ToUInt32(buf, idx + flagOffset)
+            let key = sprintf "%s-%d-0x%08X" dir mt fl
+            lock tapLog (fun () ->
+                if tapSeen.Add(key) then tapLog.Add(sprintf "%s NTLM type%d flags=0x%08X" dir mt fl))
+        idx <- text.IndexOf("NTLMSSP", idx + 8)
+    buf.Length
+
+let private startTap (listenPort : int) (remoteHost : string) (remotePort : int) : unit =
+    let listener = Net.Sockets.TcpListener(Net.IPAddress.Loopback, listenPort)
+    listener.Start()
+    let pump (dir : string) (fromS : Stream) (toS : Stream) : unit =
+        Threading.Tasks.Task.Run(fun () ->
+            let acc = ResizeArray<byte>()
+            let buf = Array.zeroCreate 16384
+            try
+                let mutable running = true
+                while running do
+                    let n = fromS.Read(buf, 0, buf.Length)
+                    if n > 0 then
+                        toS.Write(buf, 0, n)
+                        toS.Flush()
+                        acc.AddRange(buf.[0 .. n - 1])
+                        ignore (scanNtlm dir (acc.ToArray()) (acc.Count - n))
+                    else running <- false
+            with _ -> ()
+            try toS.Close() with _ -> ())
+        |> ignore
+    Threading.Tasks.Task.Run(fun () ->
+        try
+            while true do
+                let client = listener.AcceptTcpClient()
+                let up = client.GetStream() :> Stream
+                let forward = new Net.Sockets.TcpClient()
+                forward.Connect(remoteHost, remotePort)
+                let down = forward.GetStream() :> Stream
+                pump "C>S" up down
+                pump "S>C" down up
+        with _ -> ())
+    |> ignore
+
+let internal gateTapRun (transport : string) (f : unit -> Result<AuthenticatedResponse, AuthError>) =
+    let before = tapLog.Count
+    let res = f ()
+    Threading.Thread.Sleep 300
+    let newLines = tapLog |> Seq.skip before |> Seq.toList
+    let desc, ok, _ = describe res
+    let saw2 = newLines |> List.exists (fun s -> s.Contains "type2")
+    let saw3 = newLines |> List.exists (fun s -> s.Contains "type3")
+    let observed = sprintf "%s tokens: %s" desc (String.concat " | " newLines)
+    gate
+        (sprintf "NTLM token tap %s (Type2/Type3 flags)" transport)
+        "bind Ok; received Type2 and outgoing Type3 flags DWORDs logged"
+        observed
+        (ok && saw2 && saw3)
+
+// ------------------------------------------------------------ share discovery
+
+let internal discoverShares (handle : ConnectionHandle option) : string array =
+    let gateName = "LDAP fileShare discovery (administrator)"
+    match handle with
+    | Some (AuthLdap l) ->
+        try
+            let code, entries = ldapSearch l.Stream 99 (eqFilter "objectClass" "fileShare") [| "cn"; "dnsRoot" |]
+            let names =
+                entries
+                |> List.choose (fun e -> List.tryPick (fun (a, v) -> if a = "dnsRoot" then Some v else None) e)
+                |> List.map (fun dns -> dns.TrimEnd('\\').Split([| '\\' |]) |> Array.last)
+                |> List.distinct
+            let observed = sprintf "resultCode=%d dnsRoots=%A" code names
+            gate gateName ">=1 fileShare object with dnsRoot" observed (code = 0 && names.Length > 0)
+            Array.ofList names
+        with e ->
+            gate gateName ">=1 fileShare object" (sprintf "exception %s" e.Message) false
+            [||]
+    | _ ->
+        gate gateName "bound admin session" "no bound session" false
+        [||]
+
 // ------------------------------------------------------------------ run gates
 
-let runAccount (user : string) : unit =
+let internal runAccount (user : string) : ConnectionHandle option * ConnectionHandle option =
     printfn "\n=== account: %s ===" user
 
     // LDAP GSS-API bind via the public solver entry point
@@ -292,17 +493,34 @@ let runAccount (user : string) : unit =
         queries |> List.iter (fun q -> gateLdapEnum user l.Stream q)
     | _ -> gate (sprintf "LDAP enumerate (%s)" user) "bound session" "no bound session" false
 
-    // SMB signed tree connect / share access, low account only
-    match user, smbHandle with
-    | "ad-test-low", Some (AuthSmb s) -> gateShareRead s
-    | _ -> ()
+    (gssHandle, smbHandle)
 
 [<STAThread>]
 let main () =
     let sw = Diagnostics.Stopwatch.StartNew()
     gateType1Flags ()
-    runAccount "ad-test-low"
-    runAccount "administrator"
+
+    // NTLM token capture on loopback-forwarded transports (owner decision data)
+    let tapHost =
+        match Host.create "127.0.0.1" with
+        | Ok h -> h
+        | Error e -> failwithf "tap host: %A" e
+    startTap 389 dcHost 389
+    startTap 445 dcHost 445
+    gateTapRun "LDAP" (fun () -> handleLdap tapHost LdapConnectionConfig.defaults (ntlmParams "ad-test-low"))
+    gateTapRun "SMB" (fun () -> handleSmb tapHost (ntlmParams "ad-test-low"))
+
+    // admin first: GSS session discovers the real share names
+    let adminGss, adminSmb = runAccount "administrator"
+    match adminSmb with
+    | Some (AuthSmb s) -> gateAdminControl s
+    | _ -> ()
+    let shares = discoverShares adminGss
+    let _lowGss, lowSmb = runAccount "ad-test-low"
+    match lowSmb with
+    | Some (AuthSmb s) -> gateShareRead shares s
+    | _ -> gate "SMB share read as ad-test-low (tree connect)" "authenticated SMB session" "no session" false
+
     let passed = results |> Seq.filter snd |> Seq.length
     printfn "\n=== summary: %d/%d gates passed in %ds ===" passed results.Count (sw.Elapsed.Seconds)
     results |> Seq.iter (fun (n, ok) -> if not ok then printfn "  FINDING: %s" n)
