@@ -120,28 +120,49 @@ SessionFlags=0x0 (no echo, captured full response in `labrun46.txt`,
 `SS-ARMED-RESP` line) and the transform is RST; armed-session transforms
 captured at `armed-first-transform-{gcm,ccm}.bin`.
 
-The X-probe matrix pins the discriminator to *session state, not bytes*:
-- X1: hand-sealed, fully accepted-shape transform as the FIRST encrypted
-  message of an impacket-authenticated session → **RST**.
-- X2: the same seal as the SECOND message, after that session's own
-  accepted impacket transform → **0x00000000 treeId=5**.
-- Fauli's captured transform decrypts with independently derived Python
-  keys and re-encrypts byte-identically (oracle proof 2) — the frame is
-  not the defect.
+### Key equality adjudicated EQUAL (overseer step 1, `5843558`)
 
-So the DC accepts the first transform only when the reference client's
-own stack emitted it, and thereafter accepts any correctly sealed frame.
-Remaining suspects, ranked: (a) a per-session server-side initialization
-the reference client triggers that Fauli does not (something in the SS
-*exchange* beyond the body bytes and SecurityMode — e.g. the SPNEGO/negoState
-shape or the token's mechType list, since both accounts and both mechanisms
-show identical behavior); (b) preauth-hash divergence between the DC's
-derivation for a Fauli session and ours — would make the FIRST frame's
-inner-CMAC unverifiable (server may treat inner-signature failure on an
-encrypted message as protocol violation → RST) while leaving later frames
-moot; (c) transform-header replay-identifier initialization semantics on
-the very first frame. Each is a one-probe experiment with the harness in
-place: (b) is the cheapest — send an encrypted message whose inner is
-UNSIGNED (Flags=0, zero sig) on a Fauli session; if that is accepted while
-the signed inner RSTs, the DC's signing-key derivation for our session
-diverges from ours even though the transform key matches.
+- **KDF cross-check on fixed inputs (base = 00..0F, context = 64 zero
+  bytes): byte-identical across implementations.**
+  signing `2FAB293C2407AEE00540E02B1C496633`,
+  enc `2F792EA11306D36224F28512E7203C1A`,
+  dec `8771E17377878E77B6D5D005055DA91B` — Fauli `KDFX` == impacket
+  `IMPKDFX` (labrun48.txt vs keydump-impacket.py output). Labels,
+  contexts, counter-mode and lengths all agree.
+- **Source audit complete**: the reference client uses the AP-REP
+  subkey *only when one is present* (smb3.py:882 `apSessionKey`); this
+  DC sends secLen=0, so it falls back to the 16-byte ticket session key
+  — the same base Fauli uses since `c91a700`. The subkey-vs-ticket-key
+  divergence cannot occur against this DC.
+- Live session-key hex cannot match across runs by construction (KDC
+  mints a fresh TGS session key per login; NTLM exports a random key);
+  dumps for the record: `KEYDUMP admin-kerb/low-kerb/low-ntlm` lines.
+- **Counter-evidence sealing it**: X1 sealed with the reference client's
+  OWN session keys on its OWN session still RSTs as the first transform.
+  Keys were never the fault.
+
+### Replay-window probes (overseer step 2, `5843558`, labrun48.txt)
+
+- P-B, double-send (two transforms back-to-back, one read): **RST**.
+- P-C, UNSIGNED inner transform: **RST** (inner-CMAC verification is not
+  the trigger either).
+- P-D: on an ARMED (0x03) session, the first **plaintext signed** tree
+  connect is RST *before any transform is sent* — this DC enforces
+  encryption on sessions that requested ENCRYPT_DATA, and the connection
+  dies on the very first rejected frame (post-RST plaintext: broken
+  pipe). The owner's ADMIN$ ACCESS_DENIED prediction morphs into this
+  stronger behavior.
+
+### Remaining discriminator
+
+X1 (first frame, correct keys, accepted-shape bytes) → RST; X2 (same
+bytes, second message after the reference stack's own accepted transform)
+→ accepted. Every client-side variable — frame, keys, KDF, arming,
+SecurityMode, inner signing, nonces, msgIds, SS layout — is now excluded
+by direct evidence. What separates the reference client's first transform
+from any hand-sealed first transform is no longer visible in the bytes we
+control; the next step needs server-side visibility (network trace on the
+DC or SMB server event log) to see WHY the DC discards the frame, or a
+byte-by-byte diff of the reference client's accepted first transform
+against X1 captured on the same session — both beyond what the harness
+can observe from the client side.
