@@ -7,6 +7,7 @@ open Fauli.Domain
 open Fauli.Kerberos.Parsing
 open Fauli.Kerberos.Auth
 open Fauli.Kerberos.Encryption
+open Fauli.Wire
 
 
 type TicketParseError =
@@ -217,32 +218,14 @@ let private skipHighTagNumber (data : byte array) (pos : int) : int =
 
 ///
 /// Decode definite BER length at lenBytePos → (contentStart, contentEnd).
-/// Total-function rule (plan §6): truncated length bytes return an error value
-/// instead of throwing (owner-approved Stage 3 fix; previously IndexOutOfRange).
-/// Leniency contract — kept separate from the Parsing and Ldap decoders by
-/// owner ruling (no merge): indefinite 0x80 reads as length 0, octet counts
-/// 0..15 accepted. Wire holds only the shared encoder.
+/// Deliberate leniency contract — lenientBer policy (see Fauli.Wire):
+/// indefinite 0x80 and zero-octet long forms read as length 0, octet counts
+/// up to 15 accepted; truncation maps into this boundary's ParseError channel
+/// (total-function rule, plan §6 — it previously threw IndexOutOfRange).
 let private decodeDefiniteLength (data : byte array) (lenBytePos : int) : Result<int * int, TicketParseError> =
-    let truncated = ParseError "truncated BER length" |> Error
-    match lenBytePos >= data.Length with
-    | true -> truncated
-    | false ->
-        let lenByte = data.[lenBytePos]
-        match lenByte &&& 0x80uy = 0uy with
-        | true ->
-            let contentStart = lenBytePos + 1
-            Ok(contentStart, contentStart + int lenByte)
-        | false ->
-            let numLenBytes = int (lenByte &&& 0x0Fuy)
-            match lenBytePos + 1 + numLenBytes > data.Length with
-            | true -> truncated
-            | false ->
-                let rec foldLen i p acc =
-                    match i >= numLenBytes with
-                    | true -> acc, p
-                    | false -> foldLen (i + 1) (p + 1) (acc <<< 8 ||| int data.[p])
-                let length, contentStart = foldLen 0 (lenBytePos + 1) 0
-                Ok(contentStart, contentStart + length)
+    match decodeLength lenientBer data lenBytePos with
+    | Ok (length, contentStart) -> Ok(contentStart, contentStart + length)
+    | Error _ -> ParseError "truncated BER length" |> Error
 
 
 ///

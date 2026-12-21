@@ -5,6 +5,7 @@ open Xunit
 
 open Fauli.Wire
 open Fauli.Kerberos.Parsing
+open Fauli.Kerberos.TicketIngestion
 
 
 // ============================================================================
@@ -114,3 +115,45 @@ let ``Parsing adapter accepts exactly the lenientBer acceptance set`` () =
         match parseBer (Array.ofList buffer) with
         | BerRaw _ -> ()
         | other -> Assert.Fail($"buffer {buffer} should be rejected, got {other}")
+
+
+let private kirbiWithTrailingItem (item : byte list) : byte array =
+    let pvno = [ 0xA0uy; 0x03uy; 0x02uy; 0x01uy; 0x05uy ]
+    let encPart =
+        [ 0xA3uy; 0x0Buy; 0x30uy; 0x09uy; 0xA0uy; 0x01uy; 0x12uy
+          0xA2uy; 0x04uy; 0x04uy; 0x02uy; 0x30uy; 0x00uy ]
+    let inner = pvno @ encPart @ item
+    let content = byte 0x30 :: byte inner.Length :: inner
+    Array.ofList (byte 0x76 :: byte content.Length :: content)
+
+
+[<Fact>]
+let ``TicketIngestion adapter accepts exactly the lenientBer acceptance set`` () =
+    // The kirbi TLV walker must walk each accepted item (reaching NoTgtFound,
+    // no TGT in this fixture) and reject truncated length bytes with the
+    // pinned ParseError — matching its historical acceptance set.
+    let acceptedItems: byte list list =
+        [
+            [ 0x05uy; 0x7Fuy ]
+            [ 0x05uy; 0x80uy ]
+            [ 0x05uy; 0x90uy ]
+            [ 0x05uy; 0x81uy; 0x02uy ]
+            [ 0x05uy; 0x82uy; 0x01uy; 0x00uy ]
+            [ 0x05uy; 0x83uy; 0x01uy; 0x00uy; 0x00uy ]
+            [ 0x05uy; 0x85uy; 0x00uy; 0x00uy; 0x00uy; 0x05uy; 0x2Auy ]
+        ]
+    for item in acceptedItems do
+        match parseKirbi (kirbiWithTrailingItem item) with
+        | Error NoTgtFound -> ()
+        | other -> Assert.Fail($"item {item} should walk, got {other}")
+
+    let rejectedItems: byte list list =
+        [
+            [ 0x05uy; 0x83uy; 0x01uy; 0x02uy ]
+            [ 0x05uy; 0x81uy ]
+            [ 0x05uy ]
+        ]
+    for item in rejectedItems do
+        match parseKirbi (kirbiWithTrailingItem item) with
+        | Error (ParseError "truncated BER length") -> ()
+        | other -> Assert.Fail($"item {item} should truncate, got {other}")
