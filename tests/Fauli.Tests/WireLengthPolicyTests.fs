@@ -6,6 +6,7 @@ open Xunit
 open Fauli.Wire
 open Fauli.Kerberos.Parsing
 open Fauli.Kerberos.TicketIngestion
+open Fauli.Ldap.Handler
 
 
 // ============================================================================
@@ -157,3 +158,45 @@ let ``TicketIngestion adapter accepts exactly the lenientBer acceptance set`` ()
         match parseKirbi (kirbiWithTrailingItem item) with
         | Error (ParseError "truncated BER length") -> ()
         | other -> Assert.Fail($"item {item} should truncate, got {other}")
+
+
+let private bindResponseWithLeadingItem (item : byte list) : byte array =
+    let tail =
+        [ 0x0Auy; 0x01uy; 0x00uy // resultCode success
+          0x04uy; 0x02uy; 0x44uy; 0x4Euy // matchedDN "DN"
+          0x04uy; 0x03uy; 0x45uy; 0x52uy; 0x52uy ] // diagnosticMessage "ERR"
+    let content = item @ tail
+    Array.ofList (byte 0x61 :: byte content.Length :: content)
+
+
+[<Fact>]
+let ``Ldap adapter accepts exactly the strictDer acceptance set`` () =
+    // A leading OCTET STRING item: when the strict decoder accepts it the walk
+    // continues and its content becomes matchedDN ("+"); when the decoder (or
+    // the span check) rejects it the walk stops before any string and
+    // matchedDN stays empty — pinning the historical strictDer set.
+    let dnOf (item : byte list) =
+        match parseBindResponse (bindResponseWithLeadingItem item) with
+        | Ok r -> r.matchedDN
+        | Error e -> failwith $"bind response parse failed: {e}"
+
+    let acceptedItems: byte list list =
+        [
+            [ 0x04uy; 0x01uy; 0x2Buy ]
+            [ 0x04uy; 0x81uy; 0x01uy; 0x2Buy ]
+            [ 0x04uy; 0x82uy; 0x00uy; 0x01uy; 0x2Buy ]
+            [ 0x04uy; 0x83uy; 0x00uy; 0x00uy; 0x01uy; 0x2Buy ]
+            [ 0x04uy; 0x84uy; 0x00uy; 0x00uy; 0x00uy; 0x01uy; 0x2Buy ]
+        ]
+    for item in acceptedItems do
+        Assert.True(dnOf item = "+", $"item {item} should be walked, matchedDN was wrong")
+
+    let rejectedItems: byte list list =
+        [
+            [ 0x04uy; 0x80uy ]
+            [ 0x04uy; 0x90uy ]
+            [ 0x04uy; 0x85uy; 0x00uy; 0x00uy; 0x00uy; 0x00uy; 0x01uy; 0x2Buy ]
+            [ 0x04uy; 0x82uy; 0x01uy ]
+        ]
+    for item in rejectedItems do
+        Assert.True(dnOf item = "", $"item {item} should stop the walk, got matchedDN")

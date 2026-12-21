@@ -14,6 +14,7 @@ open Fauli.GssApi
 open Fauli.Ntlm.Auth
 open Fauli.Ntlm.Crypto
 open Fauli.Ntlm.Encoding
+open Fauli.Wire
 
 
 ///
@@ -23,13 +24,6 @@ type internal LdapBindResult =
       matchedDN : string
       diagnosticMessage : string
       serverSaslCreds : byte array option }
-
-
-///
-/// Definite BER length: the length-prefix octets and the content length they encode.
-type private BerLength =
-    { prefix : byte array
-      contentLen : int }
 
 
 ///
@@ -115,38 +109,18 @@ let private isShortForm (lenFirst : int) : bool =
 
 
 ///
-/// Long-form octet count: low 7 bits, must be 1–4.
-let private longFormOctetCount (lenFirst : int) : int option =
-    match lenFirst &&& 0x7F with
-    | n when n > 0 && n <= 4 -> Some n
-    | _ -> None
-
-
-let private shortBerLength (lenFirst : int) : BerLength =
-    { prefix = [| byte lenFirst |]
-      contentLen = lenFirst }
-
-
-let private berLengthOf (lenFirst : int) (lenBytes : byte array) : BerLength =
-    { prefix = Array.append [| byte lenFirst |] lenBytes
-      contentLen = foldBigEndianLength lenBytes }
-
-
-let private asPrefixAndLen (parsed : BerLength) : byte array * int =
-    parsed.prefix, parsed.contentLen
-
-
-let private readLongOctets (stream : Stream) (num : int) : byte array option =
-    let buf = Array.zeroCreate num
-    match tryFillBuffer stream buf with
-    | true -> Some buf
+/// Long-form length from the stream: pre-reads the declared length octets into
+/// a small buffer and hands them to the shared strictDer decoder — no reader
+/// abstraction introduced.
+let private decodeLongLengthPrefix (stream : Stream) (lenFirst : int) : (byte array * int) option =
+    let octets = Array.zeroCreate (lengthOctetCount lenFirst)
+    match tryFillBuffer stream octets with
     | false -> None
-
-
-let private decodeLongLengthPrefix (stream : Stream) (lenFirst : int) : BerLength option =
-    longFormOctetCount lenFirst
-    |> Option.bind (readLongOctets stream)
-    |> Option.map (berLengthOf lenFirst)
+    | true ->
+        let prefix = concat2 [| byte lenFirst |] octets
+        match decodeLength strictDer prefix 0 with
+        | Ok (contentLen, _) -> Some(prefix, contentLen)
+        | Error _ -> None
 
 
 ///
@@ -154,10 +128,8 @@ let private decodeLongLengthPrefix (stream : Stream) (lenFirst : int) : BerLengt
 /// Returns (length-prefix-bytes including first octet, content length) or None.
 let private decodeBerLengthPrefix (stream : Stream) (lenFirst : int) : (byte array * int) option =
     match isShortForm lenFirst with
-    | true -> shortBerLength lenFirst |> asPrefixAndLen |> Some
-    | false ->
-        decodeLongLengthPrefix stream lenFirst
-        |> Option.map asPrefixAndLen
+    | true -> Some([| byte lenFirst |], lenFirst)
+    | false -> decodeLongLengthPrefix stream lenFirst
 
 
 ///
@@ -226,41 +198,14 @@ let private decodeSmallInt (bytes : byte array) : int option =
 
 
 ///
-/// TLV span from a tag at `pos` and a decoded length prefix starting at `pos + 1`.
-let private spanFromLength (pos : int) (parsed : BerLength) : int * int * int =
-    let contentStart = pos + 1 + parsed.prefix.Length
-    contentStart, parsed.contentLen, contentStart + parsed.contentLen
-
-
-let private longOctetsAt (buf : byte array) (pos : int) (num : int) : byte array option =
-    match pos + 2 + num > buf.Length with
-    | true -> None
-    | false -> Some (Array.sub buf (pos + 2) num)
-
-
-let private longSpanAt (buf : byte array) (pos : int) (lenFirst : int) (lenBytes : byte array) : int * int * int =
-    spanFromLength pos (berLengthOf lenFirst lenBytes)
-
-
-let private decodeLongLengthAt (buf : byte array) (pos : int) (lenFirst : int) : (int * int * int) option =
-    longFormOctetCount lenFirst
-    |> Option.bind (longOctetsAt buf pos)
-    |> Option.map (longSpanAt buf pos lenFirst)
-
-
-///
 /// Decode BER length at a buffer offset. Returns (contentStart, contentLen, nextPos) or None.
-/// Deliberate strictness contract — kept separate from Parsing/TicketIngestion decoders
-/// by owner ruling (no merge): indefinite 0x80 rejected, long-form octet counts must be
-/// 1..4, truncated length bytes yield None. Wire holds only the shared encoder.
+/// Deliberate strictness contract — strictDer policy (see Fauli.Wire): indefinite
+/// 0x80 and zero-octet long forms are rejected, long forms are limited to 1..4
+/// octets; every failure maps into this boundary's None channel.
 let private decodeLengthAt (buf : byte array) (pos : int) : (int * int * int) option =
-    match pos + 1 >= buf.Length with
-    | true -> None
-    | false ->
-        let lenFirst = int buf.[pos + 1]
-        match isShortForm lenFirst with
-        | true -> spanFromLength pos (shortBerLength lenFirst) |> Some
-        | false -> decodeLongLengthAt buf pos lenFirst
+    match decodeLength strictDer buf (pos + 1) with
+    | Ok (contentLen, contentStart) -> Some(contentStart, contentLen, contentStart + contentLen)
+    | Error _ -> None
 
 
 ///
