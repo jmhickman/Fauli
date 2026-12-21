@@ -100,11 +100,10 @@ is its regression justification.
 
 ## C. Notes
 
-- Found while applying A1: the wrapper types `NtlmMessage` (`Ntlm/Auth.fs:14`)
-  and `NtlmChallenge` (`Ntlm/Auth.fs:19`) have zero references outside their
-  definitions (the `NtlmChallengeFailed` error case is a different identifier).
-  They are not part of the A1 island and were NOT touched — awaiting
-  adjudication.
+- The wrapper types `NtlmMessage` (`Ntlm/Auth.fs:14`) and `NtlmChallenge`
+  (`Ntlm/Auth.fs:19`) had zero references outside their definitions (the
+  `NtlmChallengeFailed` error case is a different identifier). FINAL RULING:
+  deleted in the Stage 5 preliminary commit.
 - `overwriteNtlmFlags` (plan §3.1 duplication list) no longer exists — removed
   with the encodeNegotiateMessage rewrite (7910f64/c604cee). Nothing to do.
 - The WithEtype family (batch item 2) left no new dead code: all removed

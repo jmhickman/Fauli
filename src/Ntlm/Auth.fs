@@ -8,16 +8,6 @@ open Fauli.Ntlm.Crypto
 
 
 ///
-/// Raw NTLMSSP message bytes.
-type NtlmMessage = NtlmMessage of byte array
-
-
-///
-/// Parsed CHALLENGE_MESSAGE from the server.
-type NtlmChallenge = NtlmChallenge of ChallengeMessage
-
-
-///
 /// Build the AUTHENTICATE_MESSAGE (Type 3) from the computed response.
 let internal buildAuthenticateMessage (negotiateFlags : uint32) (ntlmV2Resp : NtlmV2Response) (negotiateMsg : byte array) (challengeMsg : byte array) (domain : string) (username : string) (workstation : string) : byte array =
     let authMsg =
