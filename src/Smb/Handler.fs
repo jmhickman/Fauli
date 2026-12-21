@@ -729,9 +729,14 @@ let private finalizeKerberosSession (state : SmbNegotiateState) (sessionId : uin
 
 let private smbKerberosSessionSetup (state : SmbNegotiateState) (authParams : KerberosTicketParams) (smb2Request : byte array) : Result<SmbSessionState, AuthError> =
     let (ServiceSessionKey (keyBytes, _)) = authParams.sessionKey
-    // Full session key as KDF base (MS-SMB2 2.2.1.1): AES-256 principals
-    // have 32-byte keys; truncating to 16 here broke cipher-key derivation.
-    let sessionKey = keyBytes
+    // Kerberos context key = AP-REP subkey when mutual auth delivers one,
+    // else the ticket session key TRUNCATED TO 16 BYTES — Windows and the
+    // impacket reference (smb3.py:885 `sessionKey.contents[:16]`) both derive
+    // signing/cipher keys from the 16-byte base. The full 32-byte AES-256
+    // ticket key as base made every transform undecryptable to the DC
+    // (RST on encrypted TREE_CONNECT, ACCESS_DENIED on signed ones —
+    // A/B on this DC 2026-12-21). NTLM keys are 16 bytes, unaffected.
+    let sessionKey = keyBytes |> fun k -> Array.sub k 0 (min 16 k.Length)
     let preauthAfterReq = preauthAfterSessionSetupRequest state smb2Request
     let response = sendRaw state.stream smb2Request
     let sessionId, status, blobOpt, sessionFlags = parseSessionSetupResponse response
