@@ -229,6 +229,36 @@ let extractTimestamp (pairs : AvPair list) : DateTime option =
 
 
 ///
+/// Type-1 payload field: security-buffer position and field bytes.
+type private NegotiateField =
+    { securityBufferOffset : int
+      payload : byte array }
+
+
+///
+/// Type-1 payloads in wire order: Domain, Workstation.
+let private negotiateFields (domainBytes : byte array) (workstationBytes : byte array) : NegotiateField list =
+    [ { securityBufferOffset = 16; payload = domainBytes }
+      { securityBufferOffset = 24; payload = workstationBytes } ]
+
+
+///
+/// Write one security buffer and its payload; return the next payload offset.
+/// Empty fields write a zero-length buffer whose offset field names the fixed
+/// header end (historical behavior, preserved for byte-identity) and advance
+/// the payload offset by zero.
+let private writeNegotiateField (fixedSize : int) (buf : byte array) (payloadOffset : int) (field : NegotiateField) : int =
+    let sbPayloadOffset =
+        match field.payload.Length > 0 with
+        | true -> payloadOffset
+        | false -> fixedSize
+    writeSecurityBuffer buf field.securityBufferOffset sbPayloadOffset field.payload
+    Array.Copy(field.payload, 0, buf, payloadOffset, field.payload.Length)
+    
+    payloadOffset + field.payload.Length
+
+
+///
 /// Encode a NEGOTIATE_MESSAGE (Type 1).
 /// The NegotiateFlags DWORD is `flags` ([MS-NLMP] §2.2.2.5) with the
 /// field-presence bits set by the encoder when the corresponding field is
@@ -256,38 +286,17 @@ let internal encodeNegotiateMessage (flags : uint32) (domain : string option) (w
              | false -> 0u)
     
     let fixedSize = 48
-    let buf = Array.zeroCreate<byte> (fixedSize + domainBytes.Length + workstationBytes.Length)
+    let fields = negotiateFields domainBytes workstationBytes
+    let buf =
+        fixedSize + (fields |> List.sumBy (fun field -> field.payload.Length))
+        |> Array.zeroCreate<byte>
     Array.Copy(signature, buf, 8)
     writeUint32Le buf 8 (uint32 ntLmNegotiate)
     writeUint32Le buf 12 (flags ||| presenceBits)
     
-    match domainBytes.Length > 0 with
-    | true ->
-        let domPayloadOffset = fixedSize
-        writeSecurityBuffer buf 16 domPayloadOffset domainBytes
-    | false ->
-        writeUint16Le buf 16 0us
-        writeUint16Le buf 18 0us
-        writeUint32Le buf 20 (uint32 fixedSize)
-    
-    match workstationBytes.Length > 0 with
-    | true ->
-        let wsPayloadOffset = fixedSize + domainBytes.Length
-        writeSecurityBuffer buf 24 wsPayloadOffset workstationBytes
-    | false ->
-        writeUint16Le buf 24 0us
-        writeUint16Le buf 26 0us
-        writeUint32Le buf 28 (uint32 fixedSize)
-    
-    match domainBytes.Length > 0, workstationBytes.Length > 0 with
-    | true, true ->
-        Array.Copy(domainBytes, 0, buf, fixedSize, domainBytes.Length)
-        Array.Copy(workstationBytes, 0, buf, fixedSize + domainBytes.Length, workstationBytes.Length)
-    | true, false ->
-        Array.Copy(domainBytes, 0, buf, fixedSize, domainBytes.Length)
-    | false, true ->
-        Array.Copy(workstationBytes, 0, buf, fixedSize, workstationBytes.Length)
-    | false, false -> ()
+    fields
+    |> List.fold (writeNegotiateField fixedSize buf) fixedSize
+    |> ignore
     
     buf
 
