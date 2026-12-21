@@ -21,11 +21,20 @@ open Fauli.Ntlm.Encoding
 /// Per-transport stances on the shared sequence. Divergences between SMB and
 /// LDAP are data here; the pipeline itself is stance-free.
 type internal NtlmSpnegoPolicy =
-    { /// Flags advertised in the Type1 NegotiateFlags DWORD.
+    { /// Flags advertised in the Type1 NegotiateFlags DWORD. Kept per
+      /// transport (owner ruling 2026-12-21): the SMB/LDAP flag-set difference
+      /// is wire-visible and is not unified.
       type1Flags: uint32
       /// How Type3 NegotiateFlags are chosen from the server challenge flags.
+      /// Kept per transport (owner ruling 2026-12-21): SMB passes the challenge
+      /// flags through, LDAP intersects with its Type1 set. MS-NLMP v20261110
+      /// §2.2.1.3 describes Type3 NegotiateFlags as the set of bit flags
+      /// negotiated in the previous messages and contains no MUST-copy clause,
+      /// so both readings are defensible; unification is wire-visible and is
+      /// deferred to owner decision after Stage 6 lab observation.
       type3Flags: (uint32 -> uint32)
-      /// Fallback workstation label when the machine name is unusable.
+      /// Fallback workstation label when the machine name is unusable. Kept
+      /// per transport under the same owner ruling (wire-visible difference).
       workstationFallback: string }
 
 
