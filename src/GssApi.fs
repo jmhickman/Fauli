@@ -2,6 +2,7 @@ module internal Fauli.GssApi
 
 
 open System
+open Fauli.Wire
 
 open Fauli.Kerberos.Auth
 open Fauli.Kerberos.Encryption
@@ -9,47 +10,11 @@ open Fauli.Kerberos.Parsing
 open Fauli.Constants
 
 
-let private concat2 (a : byte array) (b : byte array) : byte array =
-    let result = Array.zeroCreate<byte> (a.Length + b.Length)
-    Array.Copy(a, 0, result, 0, a.Length)
-    Array.Copy(b, 0, result, a.Length, b.Length)
-    result
-
-
-let private concatMany (arrays : byte array array) : byte array =
-    let result = Array.zeroCreate<byte> (arrays |> Array.sumBy Array.length)
-    let rec copyLoop idx offset =
-        match idx < arrays.Length with
-        | false -> ()
-        | true ->
-            Array.Copy(arrays.[idx], 0, result, offset, arrays.[idx].Length)
-            copyLoop (idx + 1) (offset + arrays.[idx].Length)
-    copyLoop 0 0
-    
-    result
-
-
-let private derTag (tagClass : int) (constructed : bool) (tagNumber : int) : byte array =
-    let constructionBit = match constructed with | true -> 0x20 | false -> 0
-    [| byte (tagClass <<< 6 ||| constructionBit ||| tagNumber) |]
-
-
-let private derLength (len : int) : byte array =
-    match len < 128 with
-    | true -> [| byte len |]
-    | false ->
-        let bytes = BitConverter.GetBytes(uint32 len) |> Array.rev
-        let rec skipLeadingZeros (arr : byte array) idx =
-            match idx < arr.Length - 1 && arr.[idx] = 0uy with
-            | true -> skipLeadingZeros arr (idx + 1)
-            | false -> idx
-        let start = skipLeadingZeros bytes 0
-        let actual = Array.sub bytes start (bytes.Length - start)
-        concat2 [| byte (0x80 ||| actual.Length) |] actual
-
-
-let private derTlv (tag : byte array) (value : byte array) : byte array =
-    concatMany [| tag; derLength value.Length; value |]
+///
+/// OID TLV (tag 6, primitive) — the repeated inline construct this module
+/// previously spelled out five times.
+let private derOid (oid : byte array) : byte array =
+    derTlv (derTag 0 false 6) oid
 
 
 let private derSequence (content : byte array) : byte array =
@@ -131,11 +96,11 @@ let internal wrapNtlmSpnego (ntlmType1 : byte array) : byte array =
     let aidTag = [| 0x60uy |]  // GSS-API AID
     let ctx0 = [| byte 0xA0uy |]
     let ctx2 = [| byte 0xA2uy |]
-    let ntlmOidTlv = concatMany [| derTag 0 false 6; derLength ntlmOid.Length; ntlmOid |]
+    let ntlmOidTlv = derOid ntlmOid
     let mechTypes = derTlv ctx0 (derSequence ntlmOidTlv)
     let mechToken = derTlv ctx2 (derOctetString ntlmType1)
     let negInit = derTlv ctx0 (derSequence (concatMany [| mechTypes; mechToken |]))
-    let spnegoOidTlv = concatMany [| derTag 0 false 6; derLength spnegoOid.Length; spnegoOid |]
+    let spnegoOidTlv = derOid spnegoOid
     let body = concatMany [| spnegoOidTlv; negInit |]
     
     concat2 aidTag (concat2 (derLength body.Length) body)
@@ -182,8 +147,8 @@ let internal buildSpnegoToken (apReq : byte array) : byte array =
     let aidTag = [| 0x60uy |]  // GSS-API AID
     let ctx0Constructed = [| byte 0xA0uy |]
     let ctx2Constructed = [| byte 0xA2uy |]
-    let krb5OidTlv = concatMany [| derTag 0 false 6; derLength krb5Oid.Length; krb5Oid |]
-    let msKrb5OidTlv = concatMany [| derTag 0 false 6; derLength msKrb5Oid.Length; msKrb5Oid |]
+    let krb5OidTlv = derOid krb5Oid
+    let msKrb5OidTlv = derOid msKrb5Oid
     let mechTypeInner =
         derTlv ctx0Constructed (derSequence (concatMany [| krb5OidTlv; msKrb5OidTlv |]))
     let krb5ApReqMagic = [| 0x01uy; 0x00uy |]
@@ -191,7 +156,7 @@ let internal buildSpnegoToken (apReq : byte array) : byte array =
     let gssToken = concat2 aidTag (concat2 (derLength gssContent.Length) gssContent)
     let mechToken = derTlv ctx2Constructed (derOctetString gssToken)
     let negTokenInitPayload = derTlv ctx0Constructed (derSequence (concatMany [| mechTypeInner; mechToken |]))
-    let spnegoOidTlv = concatMany [| derTag 0 false 6; derLength spnegoOid.Length; spnegoOid |]
+    let spnegoOidTlv = derOid spnegoOid
     let gssApiHeader = concatMany [| spnegoOidTlv; negTokenInitPayload |]
     
     concat2 aidTag (concat2 (derLength gssApiHeader.Length) gssApiHeader)
