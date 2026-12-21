@@ -177,3 +177,60 @@ consistent with the owner's "stale counter" hypothesis being the same
 continuity effect P-D isolated; with the cipher and msgId continuity
 fixed, Fauli's own first frames are accepted and the X-family anomaly
 no longer reproduces.
+
+## Stage 6 close-out
+
+### Final tally
+
+**19 PASS / 1 FINDING / 0 FAIL.** The FINDING is `LDAP fileShare
+discovery` — environmental (resultCode=0, zero DFS roots configured in
+the lab AD; the owner supplied the share name directly). No protocol
+gate fails. Unit suite **326/326** at HEAD.
+
+### Downstream gate (Fiewport)
+
+Fauli **2026.8.24** packed locally (contains the wire-visible era:
+`f839f9f` cipher advertisement + selection, `d0aa32f` Type1 flags and
+corrected MS-NLMP constants, `1ff550a` `requestSessionEncryption` API).
+Fiewport dependency updated 2026.8.23 → 2026.8.24, **zero code edits**,
+restore resolves `Fauli/2026.8.24`, full suite **189/189 PASS**.
+
+### Production defects found by the lab, with fix commits
+
+Seven defects plus one API gap: `b2802f9` (key-derivation point),
+`2370ade` (ccache interop), `b2802f9`/`ffdaecc` (TREE_CONNECT PathLength
+wire shape), `c91a700` (Kerberos 16-byte KDF base), `da7e520`
+(sign-inner-before-transform), `f839f9f` (**cipher advertisement/seal
+mismatch — the first-transform RST root cause**), `d0aa32f` (NTLM Type1
+flags + three shifted MS-NLMP constants); plus `1ff550a`
+(`requestSessionEncryption` arming API, wire-neutral on this DC).
+
+### Oracle proofs (independent verification, both held)
+
+1. **Replay oracle**: Fauli-shaped TREE_CONNECT replayed under the
+   reference client's keys is rejected only while Fauli's own key base
+   was in play — flipping the base flipped `0xC0000022 → 0x00000000`.
+2. **Decrypt oracle**: Fauli's captured transform decrypts with
+   independently derived Python keys and re-encrypts byte-identically —
+   the frame was never the defect; the suite the server armed was.
+
+### Known limitations — deliberate
+
+- **No GCM on this DC's sessions**: Fauli advertises AES-128-CCM only.
+  Deliberate — the DC arms the cipher the accepted reference client
+  advertises (CCM); GCM code paths (keys, seal, 12-byte nonce) remain
+  implemented and selected automatically on servers whose negotiate
+  response lists GCM first. A "GCM gate" against this DC is
+  unencryptable-by-design, not a defect.
+- `P-B` pipelined double-send of first frames is timing-flaky on this
+  DC (accepted in two runs, RST in two); single frames are deterministic.
+
+### Owner decisions (verbatim, with recommendations)
+
+1. **`buildApReqMutual` — delete.** Unwired; this DC sends no AP-REP
+   subkey (secLen=0), mutual-auth path never taken. Recommend: delete.
+2. **`getTgtWithEtype` — delete.** Zero references; lab ran green
+   without it. Recommend: delete.
+3. **Type3 pass-through vs intersection — unify on intersection.**
+   Conservative key-derivation direction; the SMB `type3Flags = id`
+   pass-through is the outlier. Recommend: intersection.
