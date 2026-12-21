@@ -216,12 +216,19 @@ flags + three shifted MS-NLMP constants); plus `1ff550a`
 
 ### Known limitations — deliberate
 
-- **No GCM on this DC's sessions**: Fauli advertises AES-128-CCM only.
-  Deliberate — the DC arms the cipher the accepted reference client
-  advertises (CCM); GCM code paths (keys, seal, 12-byte nonce) remain
-  implemented and selected automatically on servers whose negotiate
-  response lists GCM first. A "GCM gate" against this DC is
-  unencryptable-by-design, not a defect.
+- **AES-256 suites are unreachable end-to-end.** The enum maps ids
+  3/4, the 3.1.1 KDF derives 32-byte keys, and the GCM seal round-trips
+  with them (pinned by `1bce084`), but the negotiate context advertises
+  ids 2/1 only, so a server can never select 256. Documented gap, not
+  faked: Samba 4.24.10 removed all cipher-restriction loadparm knobs
+  (`testparm --parameters` lists none), so a 256-only oracle could not
+  be built to prove what cannot be negotiated anyway.
+- **CCM is proven against the DC; GCM against Samba 4.24 and Mitsuki.**
+  Fauli advertises AES-128-GCM-then-CCM (owner ruling, `2c19901`); each
+  server's first-listed pick wins. This DC picks CCM (19/19 DC gates
+  byte-identical before/after the restore); the Samba oracle and
+  Mitsuki both picked GCM and the full encrypted read path is green
+  there.
 - `P-B` pipelined double-send of first frames is timing-flaky on this
   DC (accepted in two runs, RST in two); single frames are deterministic.
 
@@ -234,3 +241,76 @@ flags + three shifted MS-NLMP constants); plus `1ff550a`
 3. **Type3 pass-through vs intersection — unify on intersection.**
    Conservative key-derivation direction; the SMB `type3Flags = id`
    pass-through is the outlier. Recommend: intersection.
+
+## Stage 7 — non-DC endpoints, the framing defect, and the discriminator matrix
+
+Stage 6 closed with a CCM-only advertisement; the owner overruled it
+(GCM-only servers are a real failure surface for Fiewport). Stage 7
+restored the advertisement, stood up two non-Windows endpoints, and
+found the defect that the DC's leniency had hidden.
+
+### Endpoints
+
+| Endpoint | What it is | Negotiated cipher |
+|---|---|---|
+| `192.168.10.38` AD-Server-01 | the lab DC | AES-128-CCM (first-listed from `[GCM,CCM]`) |
+| `127.0.0.2` Samba 4.24.10 | scratch-rooted standalone, NTLM local user, `smb encrypt = required` share, GCM-first policy | AES-128-GCM |
+| `192.168.10.5` Mitsuki | Samba-derived NAS, NTLM local user, dialect 3.11, signing enforced | AES-128-GCM |
+
+### The NTLM-vs-encryption discriminator matrix (owner-ordered, 2026-12-21)
+
+| Experiment | Result | What it settled |
+|---|---|---|
+| Signed-only NTLM vs Samba | PASS (session, signing, tree; plaintext IO denied by share policy, not crypto) | NTLM key path is good against Samba; transforms were the only suspect |
+| Mitsuki encrypted vs Samba encrypted, pre-fix | Mitsuki tree ACCEPTED, Samba closed the connection | owner's branch (a): NTLM cipher keys fine, fault isolated to GCM framing |
+| Relay byte-diff, Samba's own accepted GCM transform | Samba writes FLAGS=1 at offset 42 (`smb2_constants.h SMB2_TF_FLAGS`, `smb2_signing.c`) | framing root cause, see defect 9 |
+
+### Defect 9 — transform header offset 42 is FLAGS, not a CipherId (`b90f65c`)
+
+Every frame the DC ever accepted was AES-128-CCM, whose cipher id (1)
+numerically equals `SMB2_TF_FLAGS_ENCRYPTED` (1); the "CipherId at 42"
+reading was indistinguishable from the flag reading on CCM-only
+evidence. Samba requires the flag and closes on any frame carrying 2
+there. Fix: always write 1. Status flips: Samba first transform
+connection-close -> `0x00000000`; DC frames byte-identical (CCM carries
+1 under both readings); suite green. The GCM seal, KDF labels and
+12-byte nonce are now positively proven against a server that chose
+GCM (`labrun70`: encrypted tree, encrypted CREATE+QUERY+CLOSE,
+`entries=3`).
+
+### CREATE-body finding — Windows-only leniency (standing Fiewport note)
+
+Samba (both 4.24.10 and the Mitsuki derivative) rejects a 56-byte SMB2
+CREATE body with `STATUS_INVALID_PARAMETER` at generic dispatch: the
+minimum in-body size is StructureSize (57). Windows accepts 56.
+Relay byte-diff of smbclient's accepted CREATE against the same oracle
+showed the accepted shape: 57-byte body (56 fixed + 1 pad),
+`NameOffset=120`, `NameLength=0`, `Impersonation=2`. Harness now sends
+that shape (`3e59f3b`). **Any Fauli production change that hand-builds
+CREATE must pad the body to StructureSize or Samba-derived NAS devices
+(Downstream: Fiewport's entire device pool) will reject it.** Related
+Samba-only strictness catalogued the same day: no tree-relative
+all-FF-FID QUERY_DIRECTORY (use CREATE+QUERY+CLOSE).
+
+### Mitsuki wire truth
+
+The owner's data point said Mitsuki's negotiate context advertises CCM
+only. On the wire (three runs) Mitsuki's response lists GCM first and
+Fauli negotiates AES-128-GCM; the gate keeps this as an honest FINDING
+rather than re-labeling the observation. Everything else matched the
+owner's data exactly: dialect 3.11, signing enforced, 42 entries in
+`\data` (signed AND encrypted reads, `outLen=3928`).
+
+### Stage 7 tally
+
+27 gates: **25 PASS, 2 FINDING, 0 FAIL** (`labrun70`). FINDINGS: the
+environmental LDAP fileShare discovery from Stage 6, and the Mitsuki
+GCM-against-CCM observation above. DC regression set unchanged at
+19 PASS + the same environmental FINDING.
+
+### Commit chain (Stage 7)
+
+`2c19901` advertisement restore + Samba oracle gates -> `b90f65c`
+FLAGS@42 framing fix -> `3e59f3b` Samba-compat read path with relay
+byte-diff evidence -> `1bce084` AES-256 audit proof (327/327) -> this
+report -> release 2026.12.1.
