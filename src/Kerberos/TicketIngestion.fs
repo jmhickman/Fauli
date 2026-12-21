@@ -404,44 +404,17 @@ let private ccacheReadComponents (count : int) (r : CcacheReader) : Result<strin
     loop 0 [] r
 
 
-let private principalWithComponents (nameType : uint32) (numComponents : uint32) (realm : string) (r3 : CcacheReader) : Result<(int * string list * string) * CcacheReader, TicketParseError> =
-    match ccacheReadComponents (int numComponents) r3 with
-    | Error e -> e |> Error
-    | Ok (components, rFinal) -> ((int nameType, components, realm), rFinal) |> Ok
-
-
-let private finishPrincipal (nameType : uint32) (numComponents : uint32) (r2 : CcacheReader) : Result<(int * string list * string) * CcacheReader, TicketParseError> =
-    match ccacheReadString r2 with
-    | Error e -> e |> Error
-    | Ok (realm, r3) -> principalWithComponents nameType numComponents realm r3
-
-
-let private readPrincipalAfterNameType (nameType : uint32) (r1 : CcacheReader) : Result<(int * string list * string) * CcacheReader, TicketParseError> =
-    match ccacheReadUint32 r1 with
-    | Error e -> e |> Error
-    | Ok (numComponents, r2) -> finishPrincipal nameType numComponents r2
-
-
-let private ccacheReadPrincipal (r : CcacheReader) : Result<(int * string list * string) * CcacheReader, TicketParseError> =
-    match ccacheReadUint32 r with
-    | Error e -> e |> Error
-    | Ok (nameType, r1) -> readPrincipalAfterNameType nameType r1
-
-
 ///
-/// Parse a KeyBlockV4.
-let private readKeyValue (keyType : uint16) (keyLen : uint16) (r3 : CcacheReader) : Result<Key * CcacheReader, TicketParseError> =
-    match ccacheReadBytes r3 (int keyLen) with
-    | Error e -> e |> Error
-    | Ok (keyValue, r4) ->
-        ({ enctype = enum<EncryptionType> (int keyType)
-           contents = keyValue }, r4) |> Ok
-
-
-let private readKeyLength (keyType : uint16) (r2 : CcacheReader) : Result<Key * CcacheReader, TicketParseError> =
-    match ccacheReadUint16 r2 with
-    | Error e -> e |> Error
-    | Ok (keyLen, r3) -> readKeyValue keyType keyLen r3
+/// Parse a ccache Principal (version 4): name-type, component count, realm,
+/// then the counted component strings.
+let private ccacheReadPrincipal (r : CcacheReader) : Result<(int * string list * string) * CcacheReader, TicketParseError> =
+    result {
+        let! nameType, r = ccacheReadUint32 r
+        let! numComponents, r = ccacheReadUint32 r
+        let! realm, r = ccacheReadString r
+        let! components, r = ccacheReadComponents (int numComponents) r
+        return ((int nameType, components, realm), r)
+    }
 
 
 ///
@@ -450,37 +423,35 @@ let private readKeyLength (keyType : uint16) (r2 : CcacheReader) : Result<Key * 
 /// [repeated twice in version 3]"); this reader rejects other versions at the
 /// version gate (parseCcacheVersioned), so the duplicate is never consumed here.
 let private ccacheReadKeyBlockV4 (r : CcacheReader) : Result<Key * CcacheReader, TicketParseError> =
-    match ccacheReadUint16 r with
-    | Error e -> e |> Error
-    | Ok (keyType, r1) -> readKeyLength keyType r1
+    result {
+        let! keyType, r = ccacheReadUint16 r
+        let! keyLen, r = ccacheReadUint16 r
+        let! keyValue, r = ccacheReadBytes r (int keyLen)
+        return
+            ({ enctype = enum<EncryptionType> (int keyType)
+               contents = keyValue },
+             r)
+    }
 
 
 ///
 /// Parse an Address: addrtype (uint16), addrdata (CountedOctetString).
-let private skipAddressData (r1 : CcacheReader) : Result<CcacheReader, TicketParseError> =
-    match ccacheReadCountedOctetString r1 with
-    | Error e -> e |> Error
-    | Ok (_, r2) -> r2 |> Ok
-
-
 let private ccacheReadAddress (r : CcacheReader) : Result<CcacheReader, TicketParseError> =
-    match ccacheReadUint16 r with
-    | Error e -> e |> Error
-    | Ok (_, r1) -> skipAddressData r1
+    result {
+        let! _addrType, r = ccacheReadUint16 r
+        let! _addrData, r = ccacheReadCountedOctetString r
+        return r
+    }
 
 
 ///
 /// Parse an AuthData: authtype (uint16), authdata (CountedOctetString).
-let private skipAuthDataPayload (r1 : CcacheReader) : Result<CcacheReader, TicketParseError> =
-    match ccacheReadCountedOctetString r1 with
-    | Error e -> e |> Error
-    | Ok (_, r2) -> r2 |> Ok
-
-
 let private ccacheReadAuthData (r : CcacheReader) : Result<CcacheReader, TicketParseError> =
-    match ccacheReadUint16 r with
-    | Error e -> e |> Error
-    | Ok (_, r1) -> skipAuthDataPayload r1
+    result {
+        let! _authType, r = ccacheReadUint16 r
+        let! _authData, r = ccacheReadCountedOctetString r
+        return r
+    }
 
 
 ///
