@@ -268,13 +268,17 @@ let private buildPreauthContext () : byte array =
 
 ///
 /// Build SMB2_ENCRYPTION_CAPABILITIES context (type 2).
-/// Offer AES-128-GCM then AES-128-CCM (common Windows 10+ order), not CCM-only.
-/// 
+/// Offer AES-128-CCM first (matching the DC-accepted reference client,
+/// which advertises CipherCount=1 ids=[1]) — the server arms the cipher it
+/// sees advertised/selected; advertising GCM-first made the DC arm CCM
+/// while Fauli's GCM transforms declared CipherId=2 on a CCM-armed session
+/// (lab AD-Server-01, 2026-12-21). CCM is also the only cipher the DC was
+/// ever observed to actually use on the wire.
+///
 let private buildEncryptionContext () : byte array =
     let data =
         concatMany
-            [| uint16ToLe 2us           // CipherCount
-               uint16ToLe 0x0002us      // AES-128-GCM
+            [| uint16ToLe 1us           // CipherCount
                uint16ToLe 0x0001us |]   // AES-128-CCM
     negotiationContext 0x0002us data
 
@@ -382,10 +386,11 @@ let private encryptionCapabilitiesContext = 0x0002us
 
 
 ///
-/// Cipher chosen from an ENCRYPTION_CAPABILITIES context list: AES-128-GCM
-/// when the server advertises it (SMB 3.1.1 negotiates ciphers through
-/// negotiate contexts and Windows servers list GCM — overseer ruling
-/// 2026-12-21), otherwise the first listed cipher.
+/// Cipher chosen from an ENCRYPTION_CAPABILITIES context list: per
+/// MS-SMB2 the server returns the SELECTED cipher(s) and the client uses
+/// the first one; no client-side re-preference (a GCM preference could
+/// pick a cipher the server did not arm — lab AD-Server-01, 2026-12-21).
+///
 let internal firstCipherAt (response : byte array) (dataStart : int) : uint16 option =
     let count = int (BitConverter.ToUInt16(response, dataStart))
     let ids =
@@ -396,7 +401,6 @@ let internal firstCipherAt (response : byte array) (dataStart : int) : uint16 op
         |> List.filter (fun c -> c <> 0us)
     match ids with
     | [] -> None
-    | _ when List.contains cipherAes128Gcm ids -> Some cipherAes128Gcm
     | _ -> Some (List.head ids)
 
 
@@ -810,6 +814,8 @@ let private smbKerberosSessionSetup (state : SmbNegotiateState) (authParams : Ke
 /// 
 let private smbNtlmType1Flags : uint32 =
     NtlmFlags.NegotiateUnicode
+    ||| NtlmFlags.NegotiateOem
+    ||| NtlmFlags.TargetTypeServer
     ||| NtlmFlags.RequestTarget
     ||| NtlmFlags.NegotiateSign
     ||| NtlmFlags.NegotiateSeal

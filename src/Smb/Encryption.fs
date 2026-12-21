@@ -25,7 +25,7 @@ let cipherAes256Gcm = 0x0004us
 
 ///
 /// SMB2_SESSION_FLAG_ENCRYPT_DATA on SESSION_SETUP response SessionFlags.
-let sessionFlagEncryptData = 0x0004us
+let sessionFlagEncryptData = 0x0001us
 
 
 ///
