@@ -735,14 +735,13 @@ let private smbKerberosSessionSetup (state : SmbNegotiateState) (authParams : Ke
     let preauthAfterReq = preauthAfterSessionSetupRequest state smb2Request
     let response = sendRaw state.stream smb2Request
     let sessionId, status, blobOpt, sessionFlags = parseSessionSetupResponse response
-    // MS-SMB2 3.1.1.4: cipher/signing keys derive from the
-    // PreauthIntegrityHashValue AFTER the full SESSION_SETUP exchange —
-    // the response folds in too (lab finding 2026-12-21: omitting it made
-    // the DC RST every AES-128-GCM transform).
-    let preauthFinal =
-        match state.dialect = Fauli.Constants.smbDialect311 with
-        | true -> preauthUpdate preauthAfterReq response
-        | false -> preauthAfterReq
+    // Key-derivation context = chain through the SESSION_SETUP REQUEST,
+    // final response NOT folded (MS-SMB2 3.3.5.3 derives keys on receipt of
+    // the request; impacket reference derives identically and Windows
+    // accepts its keys — byte-proven against this DC 2026-12-21: folding
+    // the response derived different signing/cipher keys and the DC RST
+    // every transform).
+    let preauthFinal = preauthAfterReq
     
     match status with
     | s when s = ntStatusSuccess || s = ntStatusMoreProcessing ->
@@ -798,16 +797,16 @@ let private preferSessionId (sessionId3 : uint64) (sessionId1 : uint64) : uint64
 
 
 ///
-/// SMB 3.1.1 NTLM preauth: nego + Type1 req + Type1 resp + Type3 req +
-/// Type3 resp (the response folds in before key derivation, 3.1.1.4).
-let private ntlmPreauthOpt (state : SmbNegotiateState) (req1 : byte array) (resp1 : byte array) (req3 : byte array) (resp3 : byte array) : byte array option =
+/// SMB 3.1.1 NTLM preauth for key derivation: nego + Type1 req + Type1 resp
+/// + Type3 req. The final (SUCCESS) response is NOT folded — the server
+/// derives keys on receipt of the Type3 request (impacket reference derives
+/// identically; Windows accepts its keys — proven on this DC 2026-12-21).
+let private ntlmPreauthOpt (state : SmbNegotiateState) (req1 : byte array) (resp1 : byte array) (req3 : byte array) (_resp3 : byte array) : byte array option =
     match state.dialect = Fauli.Constants.smbDialect311 with
     | true ->
         preauthUpdate
-            (preauthUpdate
-                (preauthUpdate (preauthUpdate state.preauthHash req1) resp1)
-                req3)
-            resp3
+            (preauthUpdate (preauthUpdate state.preauthHash req1) resp1)
+            req3
         |> Some
     | false -> None
 

@@ -208,9 +208,8 @@ let deriveSigningKey
                 | None -> Array.zeroCreate<byte> 64
             | _ -> Array.append (Encoding.ASCII.GetBytes "SmbSign") [| 0uy |]
         
-        let ki =
-            if sessionKey.Length >= 16 then Array.sub sessionKey 0 16
-            else sessionKey
+        let ki = sessionKey  // FULL session key as KDF base (MS-SMB2 3.1.1.4.1:
+                            // Session.SessionKey, not a 16-byte prefix)
         let signingKey = kdfCounterMode ki label context 128
         match signingKey.Length = 16 with
         | true -> Some signingKey |> Ok
