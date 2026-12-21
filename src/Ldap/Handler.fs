@@ -14,6 +14,7 @@ open Fauli.GssApi
 open Fauli.Ntlm.Auth
 open Fauli.Ntlm.Crypto
 open Fauli.Ntlm.Encoding
+open Fauli.Ntlm.Spnego
 open Fauli.Wire
 
 
@@ -371,21 +372,6 @@ let private performKerberosSaslBind (stream : Stream) (authParams : KerberosTick
 
 
 ///
-/// Clamp a machine name into a 15-char NetBIOS-style workstation label.
-let private clampWorkstationName (name : string) : string =
-    match String.IsNullOrWhiteSpace name with
-    | false when name.Length <= 15 -> name.ToUpperInvariant()
-    | false -> name.Substring(0, 15).ToUpperInvariant()
-    | _ -> "DESKTOP-DKTBI"
-
-
-///
-/// Workstation name for NTLM
-let private ntlmWorkstationName () : string =
-    clampWorkstationName Environment.MachineName
-
-
-///
 /// LDAP SASL NTLM Type1 flags.
 let private ldapNtlmType1Flags : uint32 =
     NtlmFlags.NegotiateUnicode
@@ -398,42 +384,15 @@ let private ldapNtlmType1Flags : uint32 =
     ||| NtlmFlags.Negotiate56
 
 
-let private buildNtlmType1 (domain : string) (workstation : string) : byte array =
-    encodeNegotiateMessage ldapNtlmType1Flags (Some domain) (Some workstation)
-
-
 ///
-/// NTLMSSP signature bytes for scanning serverSaslCreds.
-let private ntlmSignature = Fauli.Constants.ntlmsspSignature
-
-
-///
-/// True when bytes start with the NTLMSSP signature and are long enough for Type2.
-let private looksLikeNtlmType2 (t : byte array) : bool =
-    t.Length >= 32
-    && t.[0..6] = [| 0x4Euy; 0x54uy; 0x4Cuy; 0x4Duy; 0x53uy; 0x53uy; 0x50uy |]
-
-
-///
-/// Scan buffer for NTLMSSP signature and return the tail from that offset.
-let private findNtlmPayload (serverSaslCreds : byte array) : byte array option =
-    let rec loop i =
-        match i + 8 > serverSaslCreds.Length with
-        | true -> None
-        | false when Array.sub serverSaslCreds i 8 = ntlmSignature ->
-            Some (Array.sub serverSaslCreds i (serverSaslCreds.Length - i))
-        | false -> loop (i + 1)
-    loop 0
-
-
-///
-/// Extract NTLMSSP Type2 bytes from serverSaslCreds (SPNEGO NegTokenResp or raw NTLM).
-let private extractNtlmType2 (serverSaslCreds : byte array) : byte array =
-    let _, mechOpt = parseSnegoNegTokenResp serverSaslCreds
-    
-    match mechOpt with
-    | Some t when looksLikeNtlmType2 t -> t
-    | _ -> defaultArg (findNtlmPayload serverSaslCreds) [||]
+/// LDAP transport stance for the shared NTLM-SPNEGO pipeline: Type3 flags
+/// are the intersection with this transport's Type1 set, LDAP's own
+/// workstation fallback (docs/spnego-map.md, divergences 2 and 3 — kept,
+/// not unified).
+let private ldapNtlmSpnegoPolicy : NtlmSpnegoPolicy =
+    { type1Flags = ldapNtlmType1Flags
+      type3Flags = (fun challengeFlags -> challengeFlags &&& ldapNtlmType1Flags)
+      workstationFallback = "DESKTOP-DKTBI" }
 
 
 ///
@@ -450,32 +409,13 @@ let private requireSaslInProgress (leg1 : Result<LdapBindResult, AuthError>) : R
 
 
 ///
-/// Require a usable Type2 blob length.
-let private requireValidType2 (type2Bytes : byte array) : Result<byte array, AuthError> =
-    match type2Bytes.Length < 32 with
-    | true -> ProtocolAuthenticationRejected |> Error
-    | false -> type2Bytes |> Ok
-
-
-///
-/// Build Type3 SPNEGO token from challenge + password material.
-let private buildNtlmType3Token (password : string) (user : string) (domain : string) (workstation : string) (type1 : byte array) (type2Bytes : byte array) (challenge : ChallengeMessage) : byte array =
-    let type3Flags = challenge.negotiateFlags &&& ldapNtlmType1Flags
-    let ntlmV2 = computeNtlmV2Response password user domain challenge
-    let type3 =
-        buildAuthenticateMessage
-            type3Flags ntlmV2 type1 type2Bytes domain user workstation
-    wrapNtlmNegTokenResp type3
-
-
-///
-/// Continue NTLM leg 2 after challenge parse.
-let private completeNtlmLeg2 (stream : Stream) (password : string) (user : string) (domain : string) (workstation : string) (type1 : byte array) (type2Bytes : byte array) (challengeResult : Result<ChallengeMessage, AuthError>) : Result<LdapSession, AuthError> =
-    match challengeResult with
+/// Continue NTLM leg 2: send the shared pipeline's wrapped Type3 and map
+/// the bind result.
+let private completeNtlmLeg2 (stream : Stream) (type3Result : Result<NtlmType3, AuthError>) : Result<LdapSession, AuthError> =
+    match type3Result with
     | Error e -> e |> Error
-    | Ok challenge ->
-        let token3 = buildNtlmType3Token password user domain workstation type1 type2Bytes challenge
-        match exchangeSaslBind stream 2 token3 with
+    | Ok type3 ->
+        match exchangeSaslBind stream 2 type3.token with
         | Error e -> e |> Error
         | Ok leg2 when leg2.resultCode = ldapSuccess ->
             sessionFromSuccess stream 3 leg2 |> Ok
@@ -484,37 +424,42 @@ let private completeNtlmLeg2 (stream : Stream) (password : string) (user : strin
 
 
 ///
-/// After Type2 bytes are validated, parse challenge and finish leg 2.
-let private continueNtlmAfterType2 (stream : Stream) (password : string) (user : string) (domain : string) (workstation : string) (type1 : byte array) (type2Result : Result<byte array, AuthError>) : Result<LdapSession, AuthError> =
-    match type2Result with
-    | Error e -> e |> Error
-    | Ok type2Bytes ->
-        decodeChallengeMessage type2Bytes
-        |> completeNtlmLeg2 stream password user domain workstation type1 type2Bytes
-
-
-///
-/// After leg-1 creds are accepted, extract Type2 and finish the NTLM bind.
-let private continueNtlmAfterLeg1Creds (stream : Stream) (password : string) (user : string) (domain : string) (workstation : string) (type1 : byte array) (credsResult : Result<byte array, AuthError>) : Result<LdapSession, AuthError> =
+/// After leg-1 creds are accepted, run the shared challenge-sequence core
+/// and finish the NTLM bind.
+let private continueNtlmAfterLeg1Creds
+    (stream : Stream)
+    (policy : NtlmSpnegoPolicy)
+    (creds : NtlmSpnegoCreds)
+    (type1 : byte array)
+    (credsResult : Result<byte array, AuthError>)
+    : Result<LdapSession, AuthError> =
     match credsResult with
     | Error e -> e |> Error
-    | Ok creds ->
-        extractNtlmType2 creds
+    | Ok serverCreds ->
+        extractType2 serverCreds
         |> requireValidType2
-        |> continueNtlmAfterType2 stream password user domain workstation type1
+        |> completeType3 policy creds type1
+        |> completeNtlmLeg2 stream
 
 
 let private performNtlmSaslBind (stream : Stream) (authParams : NtlmResponseParams) : Result<LdapSession, AuthError> =
     let (UserName user) = authParams.userName
     let (DomainName domain) = authParams.domain
-    let (Password password) = authParams.password
-    let workstation = ntlmWorkstationName ()
-    let type1 = buildNtlmType1 domain workstation
+    let (Password pwd) = authParams.password
+    let policy = ldapNtlmSpnegoPolicy
+    let workstation = ntlmWorkstationName policy
+    let creds =
+        { user = user
+          domain = domain
+          password =
+            pwd
+          workstation = workstation }
+    let type1 = buildType1 policy creds
     let token1 = wrapNtlmSpnego type1
     
     exchangeSaslBind stream 1 token1
     |> requireSaslInProgress
-    |> continueNtlmAfterLeg1Creds stream password user domain workstation type1
+    |> continueNtlmAfterLeg1Creds stream policy creds type1
 
 
 let private dispatchSaslBind (stream : Stream) (authParams : ProtocolHandlerParams) : Result<LdapSession, AuthError> =
