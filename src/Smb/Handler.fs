@@ -12,6 +12,7 @@ open Fauli.Ntlm.Encoding
 open Fauli.Ntlm.Crypto
 open Fauli.Smb.Signing
 open Fauli.Smb.Encryption
+open Fauli.Wire
 
 
 ///
@@ -79,44 +80,6 @@ type private NtlmSetup =
 
 ///
 /// Concatenate two byte arrays.
-let internal concat2 (a : byte array) (b : byte array) : byte array =
-    let result = Array.zeroCreate<byte> (a.Length + b.Length)
-    Array.Copy(a, 0, result, 0, a.Length)
-    Array.Copy(b, 0, result, a.Length, b.Length)
-    result
-
-
-///
-/// Concatenate multiple byte arrays.
-let private concatMany (arrays : byte array array) : byte array =
-    let total = arrays |> Array.sumBy Array.length
-    let result = Array.zeroCreate<byte> total
-    let rec copyLoop idx offset =
-        match idx < arrays.Length with
-        | false -> ()
-        | true ->
-            Array.Copy(arrays.[idx], 0, result, offset, arrays.[idx].Length)
-            copyLoop (idx + 1) (offset + arrays.[idx].Length)
-    copyLoop 0 0
-    result
-
-
-///
-/// Write a little-endian uint16.
-let private le16 (v : uint16) : byte array =
-    BitConverter.GetBytes(v)
-
-
-///
-/// Write a little-endian uint32.
-let private le32 (v : uint32) : byte array =
-    BitConverter.GetBytes(v)
-
-
-///
-/// Write a little-endian uint64.
-let private le64 (v : uint64) : byte array =
-    BitConverter.GetBytes(v)
 
 
 ///
@@ -137,7 +100,6 @@ let private ntStatusSuccess = 0x00000000u
 ///
 /// NT_STATUS_MORE_PROCESSING_REQUIRED (NTLM second message expected).
 let private ntStatusMoreProcessing = 0xC0000016u
-
 
 
 ///
@@ -179,14 +141,14 @@ let private creditRequestFor (creditCharge : uint16) : uint16 =
 /// Populate a zeroed 64-byte buffer as an SMB2 header.
 let private fillSmb2Header (command : uint16) (messageId : uint64) (sessionId : uint64) (treeId : uint32) (creditCharge : uint16) (h : byte array) : byte array =
     Array.Copy(smb2ProtocolId, 0, h, 0, 4)
-    Array.Copy(le16 0x40us, 0, h, 4, 2)
-    Array.Copy(le16 creditCharge, 0, h, 6, 2)
-    Array.Copy(le16 command, 0, h, 12, 2)
-    Array.Copy(le16 (creditRequestFor creditCharge), 0, h, 14, 2)
-    Array.Copy(le64 messageId, 0, h, 24, 8)
-    Array.Copy(le32 0xFEFFu, 0, h, 32, 4)
-    Array.Copy(le32 treeId, 0, h, 36, 4)
-    Array.Copy(le64 sessionId, 0, h, 40, 8)
+    Array.Copy(uint16ToLe 0x40us, 0, h, 4, 2)
+    Array.Copy(uint16ToLe creditCharge, 0, h, 6, 2)
+    Array.Copy(uint16ToLe command, 0, h, 12, 2)
+    Array.Copy(uint16ToLe (creditRequestFor creditCharge), 0, h, 14, 2)
+    Array.Copy(uint64ToLe messageId, 0, h, 24, 8)
+    Array.Copy(uint32ToLe 0xFEFFu, 0, h, 32, 4)
+    Array.Copy(uint32ToLe treeId, 0, h, 36, 4)
+    Array.Copy(uint64ToLe sessionId, 0, h, 40, 8)
     
     h
 
@@ -280,11 +242,11 @@ let private buildPreauthContext () : byte array =
     Security.Cryptography.RandomNumberGenerator.Fill(salt)
     let data =
         concatMany
-            [| le16 1us          // HashAlgorithmCount
-               le16 32us         // SaltLength
-               le16 0x0001us     // SHA-512
+            [| uint16ToLe 1us          // HashAlgorithmCount
+               uint16ToLe 32us         // SaltLength
+               uint16ToLe 0x0001us     // SHA-512
                salt |]
-    concatMany [| le16 0x0001us; le16 (uint16 data.Length); le32 0u; data |]
+    concatMany [| uint16ToLe 0x0001us; uint16ToLe (uint16 data.Length); uint32ToLe 0u; data |]
 
 
 ///
@@ -294,10 +256,10 @@ let private buildPreauthContext () : byte array =
 let private buildEncryptionContext () : byte array =
     let data =
         concatMany
-            [| le16 2us           // CipherCount
-               le16 0x0002us      // AES-128-GCM
-               le16 0x0001us |]   // AES-128-CCM
-    concatMany [| le16 0x0002us; le16 (uint16 data.Length); le32 0u; data |]
+            [| uint16ToLe 2us           // CipherCount
+               uint16ToLe 0x0002us      // AES-128-GCM
+               uint16ToLe 0x0001us |]   // AES-128-CCM
+    concatMany [| uint16ToLe 0x0002us; uint16ToLe (uint16 data.Length); uint32ToLe 0u; data |]
 
 
 ///
@@ -338,7 +300,7 @@ let private buildSmbNegotiateBody (preferred : SmbDialect) : byte array =
     let clientGuid = Guid.NewGuid().ToByteArray()
     let dialectCode = smbDialectCode preferred
     let needsContexts = preferred = Smb311
-    let dialects = le16 dialectCode
+    let dialects = uint16ToLe dialectCode
     let dialectsEnd = 36 + dialects.Length
     
     let pad =
@@ -363,15 +325,15 @@ let private buildSmbNegotiateBody (preferred : SmbDialect) : byte array =
         | true -> 2us
         | false -> 0us
     concatMany
-        [| le16 0x0024us
-           le16 1us
-           le16 0x0001us                      // SIGNING_ENABLED
-           le16 0x0000us
-           le32 windowsClientCapabilities
+        [| uint16ToLe 0x0024us
+           uint16ToLe 1us
+           uint16ToLe 0x0001us                      // SIGNING_ENABLED
+           uint16ToLe 0x0000us
+           uint32ToLe windowsClientCapabilities
            clientGuid
-           le32 contextOffsetField
-           le16 contextCountField
-           le16 0us
+           uint32ToLe contextOffsetField
+           uint16ToLe contextCountField
+           uint16ToLe 0us
            dialects
            pad
            contexts |]
@@ -536,19 +498,19 @@ let private parseNegotiateResponse (client : TcpClient) (stream : NetworkStream)
 /// Then Buffer (variable), aligned to the offset specified by SecurityBufferOffset.
 /// 
 let private buildSessionSetupRequest (securityBlob : byte array) (sessionId : uint64) : byte array =
-    let structureSize = le16 0x19us  // 25 per MS-SMB2
-    let securityBufferLength = le16 (uint16 securityBlob.Length)
-    let securityBufferOffset = le16 0x58us
+    let structureSize = uint16ToLe 0x19us  // 25 per MS-SMB2
+    let securityBufferLength = uint16ToLe (uint16 securityBlob.Length)
+    let securityBufferOffset = uint16ToLe 0x58us
     
     concatMany [|
         structureSize
         [| 0x00uy |]                    // Flags
         [| 0x01uy |]                    // SecurityMode = SIGNING_ENABLED
-        le32 0x00000000u                // Capabilities = 0 (no special)
-        le32 0x00000000u                // Channel (reserved)
+        uint32ToLe 0x00000000u                // Capabilities = 0 (no special)
+        uint32ToLe 0x00000000u                // Channel (reserved)
         securityBufferOffset            // SecurityBufferOffset (2 bytes)
         securityBufferLength            // SecurityBufferLength (2 bytes)
-        le64 0x0000000000000000uL       // PreviousSessionId (8 bytes, 0 for first request)
+        uint64ToLe 0x0000000000000000uL       // PreviousSessionId (8 bytes, 0 for first request)
         securityBlob
     |]
 
