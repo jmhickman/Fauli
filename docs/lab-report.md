@@ -7,7 +7,8 @@ Harness: `tests/lab` (LabRunner, not in the unit suite), dialect 0x0311.
 
 Final state at HEAD: **18/20 gates** — every bind/session/enum gate green for
 both accounts on both mechanisms; signed tree connects green; the two
-*encrypted* tree gates still RST (open defect, evidence below).
+*encrypted* tree gates still RST on first transform even with explicit
+ENCRYPT_DATA arming (open defect, evidence below).
 
 ## Gate table (all accounts, all mechanisms, all modes)
 
@@ -20,8 +21,8 @@ both accounts on both mechanisms; signed tree connects green; the two
 | LDAP enumerate users | administrator | Kerberos | — | resultCode=4 (sizeLimit), 40 entries | PASS |
 | LDAP enumerate groups | administrator | Kerberos | — | resultCode=0, 40 entries | PASS |
 | LDAP enumerate OUs | administrator | Kerberos | — | resultCode=0, 22 entries | PASS |
-| TREE `ADMIN$` | administrator | Kerberos | **signed** | `0x00000000 treeId=1` (first variant: msgid+0/fqdn) | PASS |
-| TREE `ADMIN$` | administrator | Kerberos | **encrypted** | RST (connection reset) on first transform | **FAIL — open** |
+| TREE `ADMIN$` | administrator | Kerberos | **signed** | `0x00000000 treeId=1` (first variant: msgid+0/fqdn; predicted ACCESS_DENIED flip after the SecurityMode change did NOT materialize — the signed ladder runs on the un-armed 0x01 session, unchanged) | PASS |
+| TREE `ADMIN$` | administrator | Kerberos | **encrypted** | RST on first transform of an ARMED session (SS SecurityMode 0x03; response SUCCESS, SessionFlags=0x0) | **FAIL — open** |
 | fileShare discovery | administrator | Kerberos | — | resultCode=0, zero entries (no share objects in AD) | FINDING |
 | LDAP GSS-API bind | ad-test-low | Kerberos | — | `Ok method=Kerberos` | PASS |
 | LDAP SASL bind | ad-test-low | NTLM | — | `Ok method=NetNTLMv2` | PASS |
@@ -29,7 +30,7 @@ both accounts on both mechanisms; signed tree connects green; the two
 | SMB session setup | ad-test-low | NTLM | signed | `sessionId=0x500034000011 signing=true` | PASS |
 | LDAP enumerate users/groups/OUs | ad-test-low | Kerberos | — | resultCode 4/0/0, nonempty | PASS |
 | TREE `it` | ad-test-low | Kerberos | **signed** | `0x00000000 treeId=1` | PASS |
-| TREE `it` | ad-test-low | Kerberos | **encrypted** | gcm: RST; ccm: RST (first transform) | **FAIL — open** |
+| TREE `it` | ad-test-low | Kerberos | **encrypted** | gcm: RST; ccm: RST — first transform of ARMED sessions (SecurityMode 0x03, SessionFlags echo absent) | **FAIL — open** |
 | NTLM token tap LDAP | — | NTLM | — | Type2/Type3 flag DWORDs logged, bind succeeds | PASS |
 | NTLM token tap SMB | — | NTLM | — | Type1 `0xE288B235` missing MUST `NEGOTIATE_OEM` + SHOULD `NEGOTIATE_TARGET_TYPE_SERVER` | FINDING |
 | ccache interop (Gate 1) | both | Kerberos | — | see below — defect fixed in `2370ade` | PASS |
@@ -43,6 +44,7 @@ both accounts on both mechanisms; signed tree connects green; the two
 | 3 | TREE_CONNECT body emitted a 4-byte PathLength; DC-accepted shape is PathOffset(2)@68 + PathLength(2)@70 + path@72 — the 4-byte field shifted the path 2 bytes and the DC answered ACCESS_DENIED to every tree connect | byte-diff vs DC-accepted impacket request; gate flipped ACCESS_DENIED→SUCCESS | `ffdaecc` |
 | 4 | Kerberos signing/cipher KDF base used the full 32-byte AES-256 ticket session key; Windows/impacket (`smb3.py:885`) use the key **truncated to 16 bytes** (no AP-REP subkey from this DC — observed `secLen=0`) | replay of Fauli-shaped TREE_CONNECT under impacket keys rejected only while Fauli's full-base key was in play; signed gates flipped `0xC0000022`→`0x00000000 treeId=1` for both accounts | `c91a700` |
 | 5 | Encrypted messages were not signed: the inner SMB2 message inside the transform carried Flags=0x00000000 and a zero signature; the DC-accepted inner carries **Flags=0x00000008 + CMAC** (sign THEN encrypt) | field diff of decrypted DC-accepted inner vs Fauli inner | `da7e520` |
+| 6 | No API surface to request session-encryption arming (SS SecurityMode hardcoded 0x01) | parameterized; wire-tested neutral on this DC (see falsified list) — kept as the spec-correct request path | `1ff550a` |
 
 Open (owner decision): **first-transform RST**. Everything measurable about
 the frame matches the accepted reference (see Open defect below).
@@ -84,6 +86,15 @@ oracle:
   regressed (INVALID_PARAMETER) and the accepted shape returns SUCCESS with
   SessionFlags=0x0 while the first transform still RSTs. Comment in
   `buildSessionSetupRequest` warns against re-fixing.
+- **SESSION_SETUP SecurityMode arming (0x03 = SIGNING|ENCRYPT_DATA)** —
+  tested on the wire 2026-12-21 (`1ff550a`): the DC returns SUCCESS with
+  **SessionFlags=0x0 (no echo)** — Windows sets ENCRYPT_DATA only when it
+  *requires* encryption (MS-SMB2 2.2.5.1) — and the first transform still
+  RSTs. Decisively: the DC-accepted reference client **never sends
+  ENCRYPT_DATA** (its SS code sets SecurityMode 0x01/0x02 signing-only) and
+  its transforms are accepted with SessionFlags=0x0. SecurityMode is not
+  the discriminator on this DC; the parameter is kept (spec-correct,
+  default path byte-identical).
 - **Nonce form** — alphabet nonces (impacket-style) and replay-ID <2^63
   variants: no effect; random nonces accepted by the DC in the second-slot
   probe.
@@ -102,17 +113,35 @@ downgrade in Fiewport.Tests, identical with 2026.8.22). Fiewport commit
 
 ## Open defect — first-transform RST (for the overseer)
 
-State at HEAD (`da7e520`): signed set fully green; the first transform of any
-Fauli session RSTs on both ciphers; the identical-bytes probe on an impacket
-session is accepted once that session has completed one impacket-sealed
-transform. Captured artifacts (workspace): first transform hex + inner dump
-(`last-transform-{gcm,ccm}.bin`, `labrun43.txt`), SS response
-`SUCCESS SessionFlags=0x0 blob=22`. Remaining suspects, in order: (a) a
-session-state difference between Fauli's SS and impacket's that the DC uses
-for key arming but the response does not reveal (e.g. per-mechanism key
-choice for Kerb vs NTLM — Fauli's probe session was Kerberos, impacket's was
-too, so weak); (b) transform-header field the DC checks only for the first
-frame of a session (replay-id initialization); (c) preauth-hash divergence
-between Fauli's SS-request-chain derivation and the DC's — would produce
-exactly "keys wrong until first accepted frame re-syncs". Each is a
-one-probe experiment with the harness already in place.
+State at `1ff550a`: signed set fully green; the first transform of any
+Fauli session RSTs on both ciphers **even when SESSION_SETUP requested
+ENCRYPT_DATA (SecurityMode 0x03)** — the DC answers SUCCESS with
+SessionFlags=0x0 (no echo, captured full response in `labrun46.txt`,
+`SS-ARMED-RESP` line) and the transform is RST; armed-session transforms
+captured at `armed-first-transform-{gcm,ccm}.bin`.
+
+The X-probe matrix pins the discriminator to *session state, not bytes*:
+- X1: hand-sealed, fully accepted-shape transform as the FIRST encrypted
+  message of an impacket-authenticated session → **RST**.
+- X2: the same seal as the SECOND message, after that session's own
+  accepted impacket transform → **0x00000000 treeId=5**.
+- Fauli's captured transform decrypts with independently derived Python
+  keys and re-encrypts byte-identically (oracle proof 2) — the frame is
+  not the defect.
+
+So the DC accepts the first transform only when the reference client's
+own stack emitted it, and thereafter accepts any correctly sealed frame.
+Remaining suspects, ranked: (a) a per-session server-side initialization
+the reference client triggers that Fauli does not (something in the SS
+*exchange* beyond the body bytes and SecurityMode — e.g. the SPNEGO/negoState
+shape or the token's mechType list, since both accounts and both mechanisms
+show identical behavior); (b) preauth-hash divergence between the DC's
+derivation for a Fauli session and ours — would make the FIRST frame's
+inner-CMAC unverifiable (server may treat inner-signature failure on an
+encrypted message as protocol violation → RST) while leaving later frames
+moot; (c) transform-header replay-identifier initialization semantics on
+the very first frame. Each is a one-probe experiment with the harness in
+place: (b) is the cheapest — send an encrypted message whose inner is
+UNSIGNED (Flags=0, zero sig) on a Fauli session; if that is accepted while
+the signed inner RSTs, the DC's signing-key derivation for our session
+diverges from ours even though the transform key matches.
