@@ -596,15 +596,17 @@ let internal gateTapRun
                 (match s.PreauthHash with Some h -> hex h 64 | None -> "none")
         | _ -> ""
     let flagsOf (kind : string) (dir : string) =
-        newLines
-        |> List.choose (fun s ->
-            if s.Contains(dir) && s.Contains(kind) then
-                s.IndexOf("flags=0x") |> fun i ->
+        let hits =
+            newLines
+            |> List.choose (fun s ->
+                if s.Contains(dir) && s.Contains(kind) then
+                    let i = s.IndexOf("flags=0x")
                     if i < 0 then None
                     else Some(System.Convert.ToUInt32(s.Substring(i + 8, 8), 16))
-            else None)
-        |> function xs when List.isEmpty xs -> None
-                | xs -> List.last xs |> Some
+                else None)
+        match hits with
+        | [] -> None
+        | xs -> List.last xs |> Some
     // Owner ruling 2026-12-21: Type3 UNIFIED ON INTERSECTION on both
     // transports - assert Type3 == Type2 &&& this transport's Type1.
     let saw2 = newLines |> List.exists (fun s -> s.Contains "type2")

@@ -34,6 +34,7 @@
     <Compile Include="GoldenVectorsCcacheKirbi.fs" />
     <Compile Include="WireLengthPolicyTests.fs" />
     <Compile Include="BerEncodeLengthVectorsTests.fs" />
+    <Compile Include="NtlmType3IntersectionTests.fs" />
   </ItemGroup>
 
   <ItemGroup>

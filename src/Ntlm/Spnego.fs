@@ -26,12 +26,9 @@ type internal NtlmSpnegoPolicy =
       /// is wire-visible and is not unified.
       type1Flags: uint32
       /// How Type3 NegotiateFlags are chosen from the server challenge flags.
-      /// Kept per transport (owner ruling 2026-12-21): SMB passes the challenge
-      /// flags through, LDAP intersects with its Type1 set. MS-NLMP v20261110
-      /// §2.2.1.3 describes Type3 NegotiateFlags as the set of bit flags
-      /// negotiated in the previous messages and contains no MUST-copy clause,
-      /// so both readings are defensible; unification is wire-visible and is
-      /// deferred to owner decision after Stage 6 lab observation.
+      /// UNIFIED ON INTERSECTION across both transports by owner third
+      /// ruling 2026-12-21 (SMB pass-through retired); the field shape is
+      /// kept so a future per-transport stance remains data, not code.
       type3Flags: (uint32 -> uint32)
       /// Fallback workstation label when the machine name is unusable. Kept
       /// per transport under the same owner ruling (wire-visible difference).
