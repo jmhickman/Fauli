@@ -372,8 +372,9 @@ let private performKerberosSaslBind (stream : Stream) (authParams : KerberosTick
 
 
 ///
-/// LDAP SASL NTLM Type1 flags.
-let private ldapNtlmType1Flags : uint32 =
+/// LDAP SASL NTLM Type1 flags. Public so tap gates and consumers pin the
+/// exact production DWORD (see Smb.smbNtlmType1Flags).
+let ldapNtlmType1Flags : uint32 =
     NtlmFlags.NegotiateUnicode
     ||| NtlmFlags.RequestTarget
     ||| NtlmFlags.NegotiateNtlm
@@ -386,10 +387,10 @@ let private ldapNtlmType1Flags : uint32 =
 
 ///
 /// LDAP transport stance for the shared NTLM-SPNEGO pipeline: Type3 flags
-/// are the intersection with this transport's Type1 set, LDAP's own
-/// workstation fallback (docs/spnego-map.md, divergences 2 and 3 — kept,
-/// not unified).
-let private ldapNtlmSpnegoPolicy : NtlmSpnegoPolicy =
+/// are the intersection with this transport's Type1 set — the stance SMB
+/// was unified onto by owner ruling 2026-12-21. LDAP's own workstation
+/// fallback (docs/spnego-map.md divergence 3 — kept, not unified).
+let internal ldapNtlmSpnegoPolicy : NtlmSpnegoPolicy =
     { type1Flags = ldapNtlmType1Flags
       type3Flags = (fun challengeFlags -> challengeFlags &&& ldapNtlmType1Flags)
       workstationFallback = "DESKTOP-DKTBI" }

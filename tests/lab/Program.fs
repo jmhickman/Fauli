@@ -518,6 +518,7 @@ let internal gateShareRead (discovered : string array) (sess : SmbSession) =
 
 let tapLog = ResizeArray<string>()
 let tapSeen = System.Collections.Generic.HashSet<string>()
+let tapIntersect = System.Collections.Generic.Dictionary<string, bool>()
 
 let private scanNtlm (dir : string) (buf : byte array) (from : int) : int =
     let text = Encoding.ASCII.GetString(buf)
@@ -577,7 +578,11 @@ let private startTap (listenPort : int) (remoteHost : string) (remotePort : int)
         with _ -> ())
     |> ignore
 
-let internal gateTapRun (transport : string) (f : unit -> Result<AuthenticatedResponse, AuthError>) =
+let internal gateTapRun
+    (transport : string)
+    (type1Flags : uint32)
+    (f : unit -> Result<AuthenticatedResponse, AuthError>)
+    =
     let before = tapLog.Count
     let res = f ()
     Threading.Thread.Sleep 300
@@ -590,14 +595,33 @@ let internal gateTapRun (transport : string) (f : unit -> Result<AuthenticatedRe
                 (hex s.SessionKey 32)
                 (match s.PreauthHash with Some h -> hex h 64 | None -> "none")
         | _ -> ""
+    let flagsOf (kind : string) (dir : string) =
+        newLines
+        |> List.choose (fun s ->
+            if s.Contains(dir) && s.Contains(kind) then
+                s.IndexOf("flags=0x") |> fun i ->
+                    if i < 0 then None
+                    else Some(System.Convert.ToUInt32(s.Substring(i + 8, 8), 16))
+            else None)
+        |> function xs when List.isEmpty xs -> None
+                | xs -> List.last xs |> Some
+    // Owner ruling 2026-12-21: Type3 UNIFIED ON INTERSECTION on both
+    // transports - assert Type3 == Type2 &&& this transport's Type1.
     let saw2 = newLines |> List.exists (fun s -> s.Contains "type2")
     let saw3 = newLines |> List.exists (fun s -> s.Contains "type3")
-    let observed = sprintf "%s tokens: %s%s" desc (String.concat " | " newLines) keyNote
+    let intersectOk =
+        match flagsOf "type2" "S>C", flagsOf "type3" "C>S" with
+        | Some t2, Some t3 -> t3 = (t2 &&& type1Flags)
+        | _ -> false
+    lock tapIntersect (fun () -> tapIntersect.[transport] <- intersectOk)
+    let observed =
+        sprintf "%s tokens: %s%s intersect=%b (type1=0x%08X)"
+            desc (String.concat " | " newLines) keyNote intersectOk type1Flags
     gate
         (sprintf "NTLM token tap %s (Type2/Type3 flags)" transport)
-        "bind Ok; received Type2 and outgoing Type3 flags DWORDs logged"
+        "bind Ok; Type3 flags == Type2 &&& transport Type1 (intersection, owner ruling 2026-12-21)"
         observed
-        (ok && saw2 && saw3)
+        (ok && saw2 && saw3 && intersectOk)
 
 // ------------------------------------------------------------ share discovery
 
@@ -1049,13 +1073,6 @@ let gateMitsuki () =
 let main () =
     let sw = Diagnostics.Stopwatch.StartNew()
     gateType1Flags ()
-    // Owner ruling PENDING (2026-12-21): Type3 negotiate-flag derivation,
-    // intersection vs id-passthrough. Nothing changed in src/Ntlm until
-    // the ruling lands; this gate reports the pending state as a FINDING.
-    gate "Type3 flag derivation: intersection vs passthrough"
-        "owner ruling pending - passthrough retained unchanged"
-        "src/Ntlm type3Flags = id passthrough; overseer explanation sent, awaiting ruling"
-        false
     // NTLM token capture on loopback-forwarded transports (owner decision data)
     let tapHost =
         match Host.create "127.0.0.1" with
@@ -1063,8 +1080,25 @@ let main () =
         | Error e -> failwithf "tap host: %A" e
     startTap 389 dcHost 389
     startTap 445 dcHost 445
-    gateTapRun "LDAP" (fun () -> handleLdap tapHost LdapConnectionConfig.defaults (ntlmParams "ad-test-low"))
-    gateTapRun "SMB" (fun () -> handleSmb tapHost false (ntlmParams "ad-test-low"))
+    gateTapRun "LDAP" ldapNtlmType1Flags (fun () -> handleLdap tapHost LdapConnectionConfig.defaults (ntlmParams "ad-test-low"))
+    gateTapRun "SMB" smbNtlmType1Flags (fun () -> handleSmb tapHost false (ntlmParams "ad-test-low"))
+    // Owner ruling 2026-12-21 (third ruling): Type3 flags UNIFIED ON
+    // INTERSECTION across both transports. This gate was the PENDING
+    // placeholder; it now PASSes only if both tap runs above observed
+    // Type3 == Type2 &&& transport Type1 on the wire.
+    let bothIntersected =
+        [ "SMB"; "LDAP" ]
+        |> List.forall (fun t ->
+            match tapIntersect.TryGetValue t with
+            | true, v -> v
+            | _ -> false)
+    gate "Type3 flag derivation: intersection vs passthrough"
+        "UNIFIED ON INTERSECTION - Type3 == Type2 &&& Type1 on SMB and LDAP taps"
+        (sprintf "tap intersect verdicts: %A"
+            [ for t in [ "SMB"; "LDAP" ] ->
+                t, (match tapIntersect.TryGetValue t with
+                    | true, v -> v | _ -> false) ])
+        bothIntersected
 
     // admin first: GSS session discovers the real share names
     let adminGss, adminSmb = runAccount "administrator"

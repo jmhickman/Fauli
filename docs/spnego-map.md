@@ -47,7 +47,7 @@ rows become transport parameters (see Divergences at the end).
 ## Divergences — kept as transport parameters, NOT unified
 
 1. **Type1 flag sets**: SMB advertises SIGN, SEAL, ALWAYS_SIGN, KEY_EXCH in addition to the LDAP set (LDAP: UNICODE, REQUEST_TARGET, NTLM, ESS, TARGET_INFO, VERSION, 128, 56). Wire-visible difference by design.
-2. **Type3 flag selection**: SMB passes the server challenge flags verbatim into `buildAuthenticateMessage`; LDAP intersects them with its own Type1 set (`&&& ldapNtlmType1Flags`). Different Type3 DWORDs against the same server.
+2. **Type3 flag selection**: ~~SMB passes the server challenge flags verbatim into `buildAuthenticateMessage`; LDAP intersects them with its own Type1 set (`&&& ldapNtlmType1Flags`). Different Type3 DWORDs against the same server.~~ **ADJUDICATED 2026-12-21 (owner third ruling): UNIFIED ON INTERSECTION across both transports.** SMB is now `&&& smbNtlmType1Flags` like LDAP; the pass-through stance is retired as wire-visible-divergent and non-conforming to the "negotiated in the previous messages" reading. The `type3Flags` policy field shape is kept (both call sites intersect); divergence 2 no longer diverges.
 3. **Workstation clamp fallback label**: `"DESKTOP-HRMDRV"` (SMB) vs `"DESKTOP-DKTBI"` (LDAP) when `Environment.MachineName` is blank. Wire-visible only on blank machine names.
 
 All three are exposed as `NtlmSpnegoPolicy` fields (`type1Flags`, `type3Flags`,

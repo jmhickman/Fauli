@@ -810,11 +810,10 @@ let private smbKerberosSessionSetup (state : SmbNegotiateState) (authParams : Ke
 
 
 ///
-/// Windows-like NTLMSSP Type1 flags.
-/// UNICODE | REQUEST_TARGET | NTLM | ALWAYS_SIGN | EXTENDED_SESSIONSECURITY |
-/// TARGET_INFO | VERSION | 128 | 56 | KEY_EXCH | SIGN | SEAL
-/// 
-let private smbNtlmType1Flags : uint32 =
+/// Windows-like NTLMSSP Type1 flags. Public so lab tap gates and
+/// downstream consumers assert the Type3 intersection against the exact
+/// production DWORD, not a copy.
+let smbNtlmType1Flags : uint32 =
     NtlmFlags.NegotiateUnicode
     ||| NtlmFlags.NegotiateOem
     ||| NtlmFlags.TargetTypeServer
@@ -832,12 +831,14 @@ let private smbNtlmType1Flags : uint32 =
 
 
 ///
-/// SMB transport stance for the shared NTLM-SPNEGO pipeline: full
-/// challenge-flag pass-through for Type3, SMB's own workstation fallback
-/// (docs/spnego-map.md, divergences 2 and 3 — kept, not unified).
-let private smbNtlmSpnegoPolicy : NtlmSpnegoPolicy =
+/// SMB transport stance for the shared NTLM-SPNEGO pipeline: Type3 flags
+/// are the intersection of the Type2 challenge flags with SMB's own Type1
+/// set — UNIFIED ON INTERSECTION by owner ruling 2026-12-21 (was
+/// pass-through; docs/spnego-map.md divergence 2 is now adjudicated).
+/// Workstation fallback stays SMB's own (divergence 3, kept).
+let internal smbNtlmSpnegoPolicy : NtlmSpnegoPolicy =
     { type1Flags = smbNtlmType1Flags
-      type3Flags = id
+      type3Flags = (fun challengeFlags -> challengeFlags &&& smbNtlmType1Flags)
       workstationFallback = "DESKTOP-HRMDRV" }
 
 
