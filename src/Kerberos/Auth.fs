@@ -249,30 +249,81 @@ let extractSupportedEtypes (errorData : byte array) : (int * string option) list
 
 
 ///
-/// Build the initial (pre-auth discovery) AS-REQ with the given parameters.
-let private buildInitialAsReqWithParams (username : string) (realm : string) (now : DateTime) (nonce : int) : byte array =
-    let pacRequest = encodePaPacRequest true
-    let paPac = encodePaData Fauli.Constants.Kerberos.PaPacRequest pacRequest
+/// PA-PAC-REQUEST padata element.
+let private paPacOption () : byte array =
+    encodePaData Fauli.Constants.Kerberos.PaPacRequest (encodePaPacRequest true)
+
+
+///
+/// Encrypted PA-ENC-TIMESTAMP padata element for the given key and time.
+let private paEncTsOption (key : Key) (now : DateTime) : Result<byte array, AuthError> =
+    let usec = int ((now.Ticks % 10000000L) / 10L)
+    let timestampBytes = encodePaEncTsEnc now (usec |> Some)
+    match encryptBytes key KeyUsage.AsReqPaEncTs timestampBytes with
+    | Error e -> e |> Error
+    | Ok encryptedTimestamp ->
+        encodeEncryptedData (int key.enctype) None encryptedTimestamp
+        |> encodePaData paEncTimestamp
+        |> Ok
+
+
+///
+/// KDC-REQ body preamble shared by every AS-REQ builder: kdc-options, cname,
+/// realm, sname, till/rtime, nonce, etype list (plan §3.3).
+let private buildAsReqBody
+    (username : string)
+    (realm : string)
+    (now : DateTime)
+    (nonce : int)
+    (etype : int array)
+    : byte array =
     let kdcOptions = encodeKdcOptions ["forwardable"; "renewable"; "proxiable"]
     let cname = encodePrincipalName Fauli.Constants.Kerberos.NamePrincipal [| username |] |> Some
     let realmBytes = encodeRealm realm
     let sname = encodePrincipalName Fauli.Constants.Kerberos.NamePrincipal [| "krbtgt"; realm |] |> Some
     let till = now.AddHours 24.0 |> Some
     let rtime = now.AddHours 24.0 |> Some
-    let etype = [| 18; 17; 23 |]
-    let reqBody =
-        encodeKdcReqBody
-            { kdcOptions = kdcOptions
-              cname = cname
-              realm = realmBytes
-              sname = sname
-              till = till
-              rtime = rtime
-              nonce = nonce
-              etype = etype
-              additionalTickets = None }
-    let kdcReq = encodeKdcReq 10 (Some [| paPac |]) reqBody
-    encodeAsReq kdcReq
+    encodeKdcReqBody
+        { kdcOptions = kdcOptions
+          cname = cname
+          realm = realmBytes
+          sname = sname
+          till = till
+          rtime = rtime
+          nonce = nonce
+          etype = etype
+          additionalTickets = None }
+
+
+///
+/// Assemble the full AS-REQ from a padata list and a prebuilt body.
+let private assembleAsReq (padata : byte array array) (body : byte array) : byte array =
+    encodeAsReq (encodeKdcReq 10 (Some padata) body)
+
+
+///
+/// Build the initial (pre-auth discovery) AS-REQ with the given parameters.
+let private buildInitialAsReqWithParams (username : string) (realm : string) (now : DateTime) (nonce : int) : byte array =
+    assembleAsReq [| paPacOption () |] (buildAsReqBody username realm now nonce [| 18; 17; 23 |])
+
+
+///
+/// Build the pre-authenticated AS-REQ: PA-PAC-REQUEST plus the encrypted
+/// PA-ENC-TIMESTAMP, etype pinned to the key's enctype.
+let private buildPreAuthAsReq
+    (username : string)
+    (realm : string)
+    (key : Key)
+    (now : DateTime)
+    (nonce : int)
+    : Result<byte array, AuthError> =
+    match paEncTsOption key now with
+    | Error e -> e |> Error
+    | Ok paEncTs ->
+        assembleAsReq
+            [| paPacOption (); paEncTs |]
+            (buildAsReqBody username realm now nonce [| int key.enctype |])
+        |> Ok
 
 
 ///
@@ -296,35 +347,7 @@ let internal buildInitialAsReqForProver (username : string) (realm : string) (no
 
 let internal buildAsReqWithPreAuth (username : string) (realm : string) (key : Key) (now : DateTime) : Result<byte array, AuthError> =
     let nonce = Random.Shared.Next(1, 2147483647)
-    let pacRequest = encodePaPacRequest true
-    let paPac = encodePaData Fauli.Constants.Kerberos.PaPacRequest pacRequest
-    let usec = int ((now.Ticks % 10000000L) / 10L)
-    let timestampBytes = encodePaEncTsEnc now (usec |> Some)
-    match encryptBytes key KeyUsage.AsReqPaEncTs timestampBytes with
-    | Error e -> e |> Error
-    | Ok encryptedTimestamp ->
-        let encData = encodeEncryptedData (int key.enctype) None encryptedTimestamp
-        let paEncTs = encodePaData paEncTimestamp encData
-        let kdcOptions = encodeKdcOptions ["forwardable"; "renewable"; "proxiable"]
-        let cname = encodePrincipalName Fauli.Constants.Kerberos.NamePrincipal [| username |] |> Some
-        let realmBytes = encodeRealm realm
-        let sname = encodePrincipalName Fauli.Constants.Kerberos.NamePrincipal [| "krbtgt"; realm |] |> Some
-        let till = now.AddHours 24.0 |> Some
-        let rtime = now.AddHours 24.0 |> Some
-        let etype = [| int key.enctype |]
-        let reqBody =
-            encodeKdcReqBody
-                { kdcOptions = kdcOptions
-                  cname = cname
-                  realm = realmBytes
-                  sname = sname
-                  till = till
-                  rtime = rtime
-                  nonce = nonce
-                  etype = etype
-                  additionalTickets = None }
-        let kdcReq = encodeKdcReq 10 (Some [| paPac; paEncTs |]) reqBody
-        encodeAsReq kdcReq |> Ok
+    buildPreAuthAsReq username realm key now nonce
 
 
 ///
@@ -332,35 +355,7 @@ let internal buildAsReqWithPreAuth (username : string) (realm : string) (key : K
 /// Only exposed via InternalsVisibleTo for use by the prover test suite.
 /// 
 let internal buildPreauthAsReqForProver (username : string) (realm : string) (key : Key) (now : DateTime) (nonce : int) : Result<byte array, AuthError> =
-    let pacRequest = encodePaPacRequest true
-    let paPac = encodePaData Fauli.Constants.Kerberos.PaPacRequest pacRequest
-    let usec = int ((now.Ticks % 10000000L) / 10L)
-    let timestampBytes = encodePaEncTsEnc now (usec |> Some)
-    match encryptBytes key KeyUsage.AsReqPaEncTs timestampBytes with
-    | Error e -> e |> Error
-    | Ok encryptedTimestamp ->
-        let encData = encodeEncryptedData (int key.enctype) None encryptedTimestamp
-        let paEncTs = encodePaData paEncTimestamp encData
-        let kdcOptions = encodeKdcOptions ["forwardable"; "renewable"; "proxiable"]
-        let cname = encodePrincipalName Fauli.Constants.Kerberos.NamePrincipal [| username |] |> Some
-        let realmBytes = encodeRealm realm
-        let sname = encodePrincipalName Fauli.Constants.Kerberos.NamePrincipal [| "krbtgt"; realm |] |> Some
-        let till = now.AddHours 24.0 |> Some
-        let rtime = now.AddHours 24.0 |> Some
-        let etype = [| int key.enctype |]
-        let reqBody =
-            encodeKdcReqBody
-                { kdcOptions = kdcOptions
-                  cname = cname
-                  realm = realmBytes
-                  sname = sname
-                  till = till
-                  rtime = rtime
-                  nonce = nonce
-                  etype = etype
-                  additionalTickets = None }
-        let kdcReq = encodeKdcReq 10 (Some [| paPac; paEncTs |]) reqBody
-        encodeAsReq kdcReq |> Ok
+    buildPreAuthAsReq username realm key now nonce
 
 
 ///
