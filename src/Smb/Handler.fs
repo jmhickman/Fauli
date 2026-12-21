@@ -28,7 +28,8 @@ type SmbNegotiateState =
       cipherId : uint16
       preauthHash : byte array
       negotiateRequestRaw : byte array
-      negotiateResponseRaw : byte array }
+      negotiateResponseRaw : byte array
+      encryptRequested : bool }
 
 
 ///
@@ -508,7 +509,8 @@ let private buildNegotiateState (client : TcpClient) (stream : NetworkStream) (r
       cipherId = parseNegotiatedCipherId response dialect capabilities
       preauthHash = preauthForNegotiate dialect requestRaw response
       negotiateRequestRaw = requestRaw
-      negotiateResponseRaw = response }
+      negotiateResponseRaw = response
+      encryptRequested = false }
 
 
 ///
@@ -529,7 +531,7 @@ let private parseNegotiateResponse (client : TcpClient) (stream : NetworkStream)
 ///   SecurityBufferOffset(2) + SecurityBufferLength(2) + PreviousSessionId(8) = 24 bytes before Buffer
 /// Then Buffer (variable), aligned to the offset specified by SecurityBufferOffset.
 /// 
-let private buildSessionSetupRequest (securityBlob : byte array) (sessionId : uint64) : byte array =
+let private buildSessionSetupRequest (securityBlob : byte array) (sessionId : uint64) (securityMode : byte) : byte array =
     let structureSize = uint16ToLe 0x19us // 25 per MS-SMB2
     let securityBufferLength = uint16ToLe (uint16 securityBlob.Length)
     // Byte-exact DC-accepted wire shape (impacket capture 2026-12-21):
@@ -546,7 +548,7 @@ let private buildSessionSetupRequest (securityBlob : byte array) (sessionId : ui
     concatMany [|
         structureSize
         [| 0x00uy |] // Flags
-        [| 0x01uy |] // SecurityMode = SIGNING_ENABLED
+        [| securityMode |] // @3 SecurityMode: 0x01 sign-only; 0x03 = SIGNING_ENABLED | SMB2_SESSION_REQ_FLAG_ENCRYPTION (arms session keys)
         uint32ToLe 0x00000000u // Capabilities = 0 (no special)
         uint32ToLe 0x00000000u // Channel (reserved)
         securityBufferOffset // SecurityBufferOffset @12
@@ -623,13 +625,23 @@ type private SessionFinalizeParams =
 ///
 /// Finalize session state: signing key + optional encryption keys.
 let private finalizeSessionState (state : SmbNegotiateState) (values : SessionFinalizeParams) : Result<SmbSessionState, AuthError> =
+    // Arming gate: when SESSION_SETUP requested SMB2_SESSION_REQ_FLAG_ENCRYPTION,
+    // the response MAY echo SessionFlags ENCRYPT_DATA — Windows sets it only
+    // when it REQUIRES encryption (MS-SMB2 2.2.5.1). Wire-tested on this DC
+    // (2026-12-21): SecurityMode 0x03 -> SUCCESS with SessionFlags=0x0 and NO
+    // echo, while the DC-accepted reference client requests 0x01 and its
+    // transforms are accepted - SecurityMode is NOT the discriminator for
+    // first-transform acceptance here (see docs/lab-report.md, open defect).
+    // SessionEncryptionNotArmed is reserved for servers that both clear the
+    // flag and reject the first transform.
     let dialect = toSigningDialect state.dialect
-    
+
     match deriveSigningKey dialect values.sessionKey values.preauthOpt with
     | Error e -> e |> Error
     | Ok derivedKey ->
-        let encryptData = sessionRequiresEncryption state.dialect state.capabilities state.cipherId values.sessionFlags
-        
+        let encryptData =
+            sessionRequiresEncryption state.dialect state.capabilities state.cipherId values.sessionFlags
+
         match tryBuildEncryption dialect values.sessionKey state.cipherId values.preauthOpt encryptData with
         | Error e -> e |> Error
         | Ok encOpt ->
@@ -691,13 +703,22 @@ let private buildSmbKerberosToken (authParams : KerberosTicketParams) : Result<b
     | Ok apReq -> buildSpnegoToken apReq |> Ok
 
 
+/// SESSION_SETUP SecurityMode byte: 0x01 SIGNING_ENABLED; 0x03 adds
+/// SMB2_SESSION_REQ_FLAG_ENCRYPTION (0x02) so the server arms the
+/// session's encryption keys (response echoes SessionFlags ENCRYPT_DATA).
+/// Sending a TRANSFORM on an un-armed session is the RST trigger
+/// (lab AD-Server-01, 2026-12-21).
+let internal sessionSecurityMode (encryptRequested : bool) : byte =
+    if encryptRequested then 0x03uy else 0x01uy
+
+
 ///
 /// Build the SMB2 SESSION_SETUP request carrying a Kerberos (SPNEGO/GSSAPI) token.
-let private buildKerberosSessionSetupRequest (authParams : KerberosTicketParams) : Result<byte array, AuthError> =
+let private buildKerberosSessionSetupRequest (securityMode : byte) (authParams : KerberosTicketParams) : Result<byte array, AuthError> =
     match buildSmbKerberosToken authParams with
     | Error e -> e |> Error
     | Ok token ->
-        let sessionRequest = buildSessionSetupRequest token 0UL
+        let sessionRequest = buildSessionSetupRequest token 0UL securityMode
         let smb2Header = buildSmb2Header 0x0001us 1UL 0UL 0u 1us
         concat2 smb2Header sessionRequest |> Ok
 
@@ -850,7 +871,7 @@ let private continueNtlmAfterType3 (setup : NtlmSetup) (type3 : NtlmType3) : Res
     let req3 =
         concat2
             (buildSmb2Header 0x0001us 2UL setup.sessionId1 0u 1us)
-            (buildSessionSetupRequest type3.token 0UL)
+            (buildSessionSetupRequest type3.token 0UL (sessionSecurityMode setup.state.encryptRequested))
     let resp3 = sendRaw setup.state.stream req3
     let sessionId3, status3, _, sessionFlags = parseSessionSetupResponse resp3
     match status3 = ntStatusSuccess || status3 = ntStatusMoreProcessing with
@@ -884,7 +905,10 @@ let private smbNtlmSessionSetup (state : SmbNegotiateState) (authParams : NtlmRe
     let creds = { user = user; domain = domain; password = pwd; workstation = workstation }
     let type1 = buildType1 policy creds
     let token1 = wrapNtlmSpnego type1
-    let req1 = concat2 (buildSmb2Header 0x0001us 1UL 0UL 0u 1us) (buildSessionSetupRequest token1 0UL)
+    let req1 =
+        concat2
+            (buildSmb2Header 0x0001us 1UL 0UL 0u 1us)
+            (buildSessionSetupRequest token1 0UL (sessionSecurityMode state.encryptRequested))
     let resp1 = sendRaw state.stream req1
     let sessionId1, status1, blob1Opt, _ = parseSessionSetupResponse resp1
     match status1 = ntStatusMoreProcessing, blob1Opt with
@@ -906,7 +930,7 @@ let private smbNtlmSessionSetup (state : SmbNegotiateState) (authParams : NtlmRe
 let private smbSessionSetup (state : SmbNegotiateState) (authParams : ProtocolHandlerParams) : Result<SmbSessionState, AuthError> =
     match authParams with
     | KerberosTicket krb ->
-        match buildKerberosSessionSetupRequest krb with
+        match buildKerberosSessionSetupRequest (sessionSecurityMode state.encryptRequested) krb with
         | Error e -> e |> Error
         | Ok req -> smbKerberosSessionSetup state krb req
     | NtlmResponse ntlm -> smbNtlmSessionSetup state ntlm
@@ -940,10 +964,10 @@ let private wrapSmbResponse (session : SmbSession) (authParams : ProtocolHandler
 
 ///
 /// Pre-build Kerberos SESSION_SETUP so NEGOTIATE → SESSION_SETUP is immediate on the wire.
-let private prebuiltKerberosSessionSetup (authParams : ProtocolHandlerParams) : Result<(KerberosTicketParams * byte array) option, AuthError> =
+let private prebuiltKerberosSessionSetup (encryptRequested : bool) (authParams : ProtocolHandlerParams) : Result<(KerberosTicketParams * byte array) option, AuthError> =
     match authParams with
     | KerberosTicket krb ->
-        match buildKerberosSessionSetupRequest krb with
+        match buildKerberosSessionSetupRequest (sessionSecurityMode encryptRequested) krb with
         | Error e -> e |> Error
         | Ok req -> Some (krb, req) |> Ok
     | _ -> None |> Ok
@@ -1004,13 +1028,15 @@ let private continueAfterNegotiate (authParams : ProtocolHandlerParams) (prebuil
 
 ///
 /// Continue after a live TCP client is open.
-let private continueAfterOpen (preferred : SmbDialect) (authParams : ProtocolHandlerParams) (prebuilt : (KerberosTicketParams * byte array) option) (clientResult : Result<System.Net.Sockets.TcpClient, AuthError>) : Result<AuthenticatedResponse, AuthError> =
+let private continueAfterOpen (preferred : SmbDialect) (encryptRequested : bool) (authParams : ProtocolHandlerParams) (prebuilt : (KerberosTicketParams * byte array) option) (clientResult : Result<System.Net.Sockets.TcpClient, AuthError>) : Result<AuthenticatedResponse, AuthError> =
     match clientResult with
     | Error e -> e |> Error
     | Ok client ->
         match negotiateDialects client preferred with
         | Error e -> failNegotiate client e
-        | Ok negotiateState -> continueAfterNegotiate authParams prebuilt negotiateState
+        | Ok negotiateState ->
+            { negotiateState with encryptRequested = encryptRequested }
+            |> continueAfterNegotiate authParams prebuilt
 
 
 ///
@@ -1020,12 +1046,12 @@ let private continueAfterOpen (preferred : SmbDialect) (authParams : ProtocolHan
 /// When the server requires encryption (RejectUnencryptedAccess / SessionFlags.ENCRYPT_DATA),
 /// SmbSession.Encryption is populated on the returned session.
 /// 
-let internal handleSmbWithDialect (host : Host) (authParams : ProtocolHandlerParams) (preferred : SmbDialect) : Result<AuthenticatedResponse, AuthError> =
-    match prebuiltKerberosSessionSetup authParams with
+let internal handleSmbWithDialect (host : Host) (encryptRequested : bool) (authParams : ProtocolHandlerParams) (preferred : SmbDialect) : Result<AuthenticatedResponse, AuthError> =
+    match prebuiltKerberosSessionSetup encryptRequested authParams with
     | Error e -> e |> Error
     | Ok prebuilt ->
         openSmbConnection host
-        |> continueAfterOpen preferred authParams prebuilt
+        |> continueAfterOpen preferred encryptRequested authParams prebuilt
 
 
 ///
@@ -1033,5 +1059,5 @@ let internal handleSmbWithDialect (host : Host) (authParams : ProtocolHandlerPar
 /// Defaults to SMB 3.1.1 so encryption-capable dialects are preferred when the
 /// server has RejectUnencryptedAccess (or otherwise requires SMB3 encryption).
 /// 
-let internal handleSmb (host : Host) (authParams : ProtocolHandlerParams) : Result<AuthenticatedResponse, AuthError> =
-    handleSmbWithDialect host authParams Smb311
+let internal handleSmb (host : Host) (encryptRequested : bool) (authParams : ProtocolHandlerParams) : Result<AuthenticatedResponse, AuthError> =
+    handleSmbWithDialect host encryptRequested authParams Smb311

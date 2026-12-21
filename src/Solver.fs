@@ -242,7 +242,7 @@ let private produceProtocolHandlerParams (request : AuthenticationRequest) : Res
 /// 
 let private executeAuthenticatedConnection (request : AuthenticationRequest) (authParams : ProtocolHandlerParams) : Result<AuthenticatedResponse, AuthError> =
     match request.connectionType with
-    | SMB -> handleSmb request.connectHost authParams
+    | SMB -> handleSmb request.connectHost request.requestSessionEncryption authParams
     | Ldap config -> handleLdap request.connectHost config authParams
     | _ -> UnsupportedConnectionType |> Error
 

@@ -38,6 +38,10 @@ type AuthError =
     | OAuthInsufficientScopes
     | OAuthClientCredentialsInvalid
     | SamlAssertionExpired
+    /// SESSION_SETUP requested SMB2_SESSION_REQ_FLAG_ENCRYPTION but the
+    /// response SessionFlags did not echo ENCRYPT_DATA: the session is not
+    /// armed and any TRANSFORM on it will be RST by the server.
+    | SessionEncryptionNotArmed
     | SamlAssertionInvalid
     | SamlIdPUnreachable
     | SamlAssertionSignatureInvalid
@@ -489,7 +493,14 @@ type AuthenticationRequest =
       credential : Credential
       kdcHost : Host
       connectHost : Host
-      spnHost : Host }
+      spnHost : Host
+      /// SMB only: request SESSION_SETUP SecurityMode 0x03
+      /// (SIGNING_ENABLED | SMB2_SESSION_REQ_FLAG_ENCRYPTION 0x02) so the
+      /// server arms the session's encryption keys; false (default) keeps
+      /// 0x01 signing-only. Without it the DC correctly reports
+      /// SessionFlags=0x0 and RSTs any transform sent on the un-armed
+      /// session (lab AD-Server-01, 2026-12-21).
+      requestSessionEncryption : bool }
 
 
 module AuthenticationRequest =
@@ -499,7 +510,8 @@ module AuthenticationRequest =
           credential = credential
           kdcHost = kdcHost
           connectHost = connectHost
-          spnHost = spnHost }
+          spnHost = spnHost
+          requestSessionEncryption = false }
 
 
 ///

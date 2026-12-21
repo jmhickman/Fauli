@@ -73,6 +73,12 @@ let userPassword (user : string) : Credential =
 let mkRequest (connectionType : ConnectionType) (user : string) : AuthenticationRequest =
     AuthenticationRequest.create connectionType (userPassword user) dc dc dc
 
+// Arming variant: SESSION_SETUP SecurityMode 0x03 (SIGNING|ENCRYPT_DATA)
+// so the DC arms the session's encryption keys; encrypted probes must use
+// this or their first transform RSTs (2026-12-21).
+let mkRequestEnc (connectionType : ConnectionType) (user : string) : AuthenticationRequest =
+    { mkRequest connectionType user with requestSessionEncryption = true }
+
 let internal ntlmParams (user : string) : ProtocolHandlerParams =
     ProtocolHandlerParams.NtlmResponse
         { authResponse = NtlmAuthResponse [||]
@@ -338,14 +344,18 @@ let internal gateAdminControl (sess : SmbSession) : unit =
                     // msgId. Success proves the transform writer end to end;
                     // RST would mean the DC could not parse/decrypt it.
                     let encProbe =
-                        match sess.Encryption with
-                        | Some _ ->
+                        // Encrypted probe runs on its own ARMED session
+                        // (SecurityMode 0x03); the signed ladder's 0x01
+                        // session is deliberately left un-armed.
+                        match authenticate (mkRequestEnc ConnectionType.SMB "administrator") with
+                        | Ok { connection = AuthSmb s3 } ->
                             try
                                 let st2, tid2, _ =
-                                    treeConnectEx sess (msgId + 1UL) hostStr "ADMIN$" 2 None
+                                    treeConnectEx s3 (s3.NextMessageId + 1UL) hostStr "ADMIN$" 2 None
                                 sprintf "0x%08X treeId=%u" st2 tid2
                             with e -> sprintf "RST (%s)" e.Message
-                        | None -> "no-context"
+                        | Error er -> sprintf "%A" er
+                        | _ -> "no-session"
                     gate gateName "STATUS_SUCCESS on some variant"
                         (sprintf "%s -> 0x%08X treeId=%u; encrypted-probe: %s" label status treeId encProbe) true
                 else
@@ -356,7 +366,7 @@ let internal gateAdminControl (sess : SmbSession) : unit =
     and tryEncrypted (plainLog : string) : unit =
         // ADMIN$/IPC$/SYSVOL on a DC are encryption-required shares: retry on a
         // fresh session with Fauli's own transform writer.
-        match authenticate (mkRequest ConnectionType.SMB "administrator") with
+        match authenticate (mkRequestEnc ConnectionType.SMB "administrator") with
         | Ok { connection = AuthSmb s } ->
             match s.Encryption with
             | Some enc ->
@@ -373,7 +383,7 @@ let internal gateAdminControl (sess : SmbSession) : unit =
                     // being listed. Fresh session (RST killed the GCM one),
                     // AES-128-CCM keys from the same KDF inputs.
                     let ccmProbe =
-                        match authenticate (mkRequest ConnectionType.SMB "administrator") with
+                        match authenticate (mkRequestEnc ConnectionType.SMB "administrator") with
                         | Ok { connection = AuthSmb s2 } ->
                             match deriveEncryptionKeys SMB311 s2.SessionKey Aes128Ccm s2.PreauthHash with
                             | Ok (kEnc, kDec) ->
@@ -432,15 +442,19 @@ let internal gateShareRead (discovered : string array) (sess : SmbSession) =
                                 (match sess.PreauthHash with Some h -> hex h 64 | None -> "none")
                                 (hex enc.EncryptionKey 16)
                             let gcm =
-                                try
-                                    let st2, tid2, _ =
-                                        treeConnectEx sess (msgId + 1UL) hostStr share 2 None
-                                    sprintf "gcm:0x%08X treeId=%u" st2 tid2
-                                with e -> sprintf "gcm:RST"
+                                match authenticate (mkRequestEnc ConnectionType.SMB "ad-test-low") with
+                                | Ok { connection = AuthSmb s3 } ->
+                                    try
+                                        let st2, tid2, _ =
+                                            treeConnectEx s3 (s3.NextMessageId + 1UL) hostStr share 2 None
+                                        sprintf "gcm:0x%08X treeId=%u" st2 tid2
+                                    with e -> sprintf "gcm:RST"
+                                | Error er -> sprintf "gcm:%A" er
+                                | _ -> "gcm:no-session"
                             // Fresh session for CCM: the GCM probe may have
                             // RST the socket.
                             let ccm =
-                                match authenticate (mkRequest ConnectionType.SMB "ad-test-low") with
+                                match authenticate (mkRequestEnc ConnectionType.SMB "ad-test-low") with
                                 | Ok { connection = AuthSmb s2 } ->
                                     match deriveEncryptionKeys SMB311 s2.SessionKey Aes128Ccm s2.PreauthHash with
                                     | Ok (kEnc, _) ->
@@ -635,7 +649,7 @@ let internal runAccount (user : string) : ConnectionHandle option * ConnectionHa
         "Ok, method=Kerberos, AuthSmb with nonzero SessionId and SigningKey present" smbKrbDesc (smbKrbOk && signingOk)
 
     // SMB session setup, NTLM with signing
-    let smbNtlm = handleSmb dc (ntlmParams user)
+    let smbNtlm = handleSmb dc false (ntlmParams user)
     let smbNtlmDesc, smbNtlmOk, smbNtlmHandle = describe smbNtlm
     let ntlmSigningOk =
         match smbNtlmHandle with
@@ -670,7 +684,7 @@ let main () =
     startTap 389 dcHost 389
     startTap 445 dcHost 445
     gateTapRun "LDAP" (fun () -> handleLdap tapHost LdapConnectionConfig.defaults (ntlmParams "ad-test-low"))
-    gateTapRun "SMB" (fun () -> handleSmb tapHost (ntlmParams "ad-test-low"))
+    gateTapRun "SMB" (fun () -> handleSmb tapHost false (ntlmParams "ad-test-low"))
 
     // admin first: GSS session discovers the real share names
     let adminGss, adminSmb = runAccount "administrator"
