@@ -698,17 +698,9 @@ let internal getTgt (kdcHost : string) (username : string) (password : string) (
 
 
 ///
-/// Acquire a TGT using a specific encryption type (e.g. AES128 or RC4).
-let internal getTgtWithEtype (kdcHost : string) (username : string) (password : string) (realm : string) (etype : EncryptionType) : Result<TgtResult, AuthError> =
-    try
-        acquireTgt kdcHost username password realm (Some etype)
-    with
-    | :? SocketException -> KerberosRealmUnreachable |> Error
-    | ex -> UnexpectedError $"TGT acquisition failed: {ex.Message}" |> Error
-
-
-///
 /// Encode a Kerberos principal name to its DER name-string bytes.
+/// (getTgtWithEtype used to sit here: deleted under owner ruling
+/// 2026-12-21, zero callers, no unit test existed.)
 let private encodeCnameBytes (cname : BerValue) : byte array =
     let extractNameStrings (items : BerValue list) : string array =
         let asGeneralString item =

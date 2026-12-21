@@ -54,10 +54,10 @@ copies of the equivalents.**
 ### A3. `getTgtWithEtype` — explicit-etype entry — `src/Kerberos/Auth.fs:695`
 Internal, zero references anywhere. The WithEtype collapse (ff3681b) kept it as
 the only entry that can pass `Some etype` into `acquireTgt`; today nobody does.
-**Recommendation: keep for now.** Stage 6 lab observation of Type3 flag
-behavior (ruling of 2026-12-21) is exactly the use case that needs an explicit
-etype; deleting it would force re-plumbing. Re-evaluate at Stage 6 close.
-**RULING — KEEP (confirmed).**
+**OWNER RULING 2026-12-21: DELETE — executed.** Zero callers, no unit test
+existed to remove; callers needing an explicit etype call `acquireTgt`
+directly. (An earlier in-report "KEEP (confirmed)" recommendation is
+superseded by this ruling.)
 
 ## B. Test-only / prover-only (internal, zero src callers, consumed only by tests)
 
@@ -107,5 +107,6 @@ is its regression justification.
 - `overwriteNtlmFlags` (plan §3.1 duplication list) no longer exists — removed
   with the encodeNegotiateMessage rewrite (7910f64/c604cee). Nothing to do.
 - The WithEtype family (batch item 2) left no new dead code: all removed
-  variants were deleted in-place; `getTgtWithEtype` (A3) is pre-existing.
+  variants were deleted in-place; `getTgtWithEtype` (A3) was pre-existing
+  and has since been deleted under owner ruling 2026-12-21.
 - No unreachable `private` bindings exist anywhere else (zero FS1182).
