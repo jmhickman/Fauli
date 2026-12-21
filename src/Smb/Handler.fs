@@ -150,12 +150,12 @@ let private preauthUpdate (current : byte array) (message : byte array) : byte a
     sha512.ComputeHash(Array.append current message)
 
 
-let private preauthZero : byte array = Array.zeroCreate<byte> 64
+let internal preauthZero : byte array = Array.zeroCreate<byte> 64
 
 
 ///
 /// Fold one message into the preauth chain.
-let private foldPreauth (hash : byte array) (message : byte array) : byte array =
+let internal foldPreauth (hash : byte array) (message : byte array) : byte array =
     preauthUpdate hash message
 
 
