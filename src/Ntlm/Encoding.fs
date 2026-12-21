@@ -39,14 +39,6 @@ type ChallengeMessage =
 type DecodeChallengeMessage = byte array -> Result<ChallengeMessage, AuthError>
 
 
-type private ChallengeParseState =
-    { data : byte array
-      negotiateFlags : uint32
-      serverChallenge : byte array
-      targetName : string option
-      targetInfo : AvPair list }
-
-
 ///
 /// AUTHENTICATE_MESSAGE (Type 3) fields to encode.
 type AuthenticateMessage =
@@ -319,24 +311,18 @@ let private requireChallengeHeader (data : byte array) : Result<byte array, Auth
 
 ///
 /// Reject a buffer that does not start with the NTLMSSP signature.
-let private requireNtlmsspSignature (header : Result<byte array, AuthError>) : Result<byte array, AuthError> =
-    match header with
-    | Error e -> e |> Error
-    | Ok data ->
-        match data.[0..7] <> signature with
-        | true -> NtlmChallengeFailed |> Error
-        | false -> data |> Ok
+let private requireNtlmsspSignature (data : byte array) : Result<byte array, AuthError> =
+    match data.[0..7] <> signature with
+    | true -> NtlmChallengeFailed |> Error
+    | false -> data |> Ok
 
 
 ///
 /// Reject a buffer whose MessageType is not CHALLENGE_MESSAGE.
-let private requireChallengeMessageType (header : Result<byte array, AuthError>) : Result<byte array, AuthError> =
-    match header with
-    | Error e -> e |> Error
-    | Ok data ->
-        match readUint32Le data 8 <> uint32 ntLmChallenge with
-        | true -> NtlmChallengeFailed |> Error
-        | false -> data |> Ok
+let private requireChallengeMessageType (data : byte array) : Result<byte array, AuthError> =
+    match readUint32Le data 8 <> uint32 ntLmChallenge with
+    | true -> NtlmChallengeFailed |> Error
+    | false -> data |> Ok
 
 
 ///
@@ -348,96 +334,43 @@ let private trySlicePayload (data : byte array) (offset : int) (len : int) : Res
 
 
 ///
-/// Capture the fixed-size CHALLENGE_MESSAGE fields.
-let private readFixedChallengeFields (header : Result<byte array, AuthError>) : Result<ChallengeParseState, AuthError> =
-    match header with
-    | Error e -> e |> Error
-    | Ok data ->
-        { data = data
-          negotiateFlags = readUint32Le data 20
-          serverChallenge = Array.sub data 24 8
-          targetName = None
-          targetInfo = [] }
-        |> Ok
-
-
-///
-/// Decode a present TargetName security buffer into the parse state.
-let private targetNameFromSlice (state : ChallengeParseState) (slice : Result<byte array, AuthError>) : Result<ChallengeParseState, AuthError> =
-    match slice with
-    | Error e -> e |> Error
-    | Ok bytes ->
-        { state with targetName = decodeTargetNameString state.negotiateFlags bytes |> Some } |> Ok
-
-
-///
-/// Attach TargetName when the security buffer is present and in range.
-let private readTargetName (stateResult : Result<ChallengeParseState, AuthError>) : Result<ChallengeParseState, AuthError> =
-    match stateResult with
-    | Error e -> e |> Error
-    | Ok state ->
-        let len = int (readUint16Le state.data 12)
-        let offset = int (readUint32Le state.data 16)
-        
-        match len > 0 with
-        | false -> { state with targetName = None } |> Ok
-        | true -> trySlicePayload state.data offset len |> targetNameFromSlice state
-
-
-///
-/// Attach parsed AV_PAIRs to the parse state.
-let private targetInfoFromPairs (state : ChallengeParseState) (pairsResult : Result<AvPair list, AuthError>) : Result<ChallengeParseState, AuthError> =
-    match pairsResult with
-    | Error e -> e |> Error
-    | Ok pairs -> { state with targetInfo = pairs } |> Ok
-
-
-///
-/// Parse TargetInfo from a bounds-checked security buffer.
-let private parseSlicedTargetInfo (state : ChallengeParseState) (offset : int) (len : int) (slice : Result<byte array, AuthError>) : Result<ChallengeParseState, AuthError> =
-    match slice with
-    | Error e -> e |> Error
-    | Ok _ -> parseAvPairs state.data offset len |> targetInfoFromPairs state
-
-
-///
-/// Attach TargetInfo AV_PAIRs when the security buffer is present and in range.
-let private readTargetInfo (stateResult : Result<ChallengeParseState, AuthError>) : Result<ChallengeParseState, AuthError> =
-    match stateResult with
-    | Error e -> e |> Error
-    | Ok state ->
-        let len = int (readUint16Le state.data 40)
-        let offset = int (readUint32Le state.data 44)
-        
-        match len > 0 with
-        | false -> { state with targetInfo = [] } |> Ok
-        | true -> trySlicePayload state.data offset len |> parseSlicedTargetInfo state offset len
-
-
-///
-/// Project the parse state into the public CHALLENGE_MESSAGE record.
-let private finishChallengeMessage (stateResult : Result<ChallengeParseState, AuthError>) : Result<ChallengeMessage, AuthError> =
-    match stateResult with
-    | Error e -> e |> Error
-    | Ok state ->
-        { targetName = state.targetName
-          negotiateFlags = state.negotiateFlags
-          serverChallenge = state.serverChallenge
-          targetInfo = state.targetInfo }
-        |> Ok
-
-
-///
-/// Parse a CHALLENGE_MESSAGE (Type 2) from raw bytes.
+/// Parse a CHALLENGE_MESSAGE (Type 2) from raw bytes (MS-NLMP §2.2.2.1).
+/// One step body: the three header gates, the fixed fields, and the two
+/// security buffers share one error channel; the length-0 security-buffer
+/// fallback is decided inline where the lengths are read.
 let internal decodeChallengeMessage : DecodeChallengeMessage = fun data ->
-    data
-    |> requireChallengeHeader
-    |> requireNtlmsspSignature
-    |> requireChallengeMessageType
-    |> readFixedChallengeFields
-    |> readTargetName
-    |> readTargetInfo
-    |> finishChallengeMessage
+    result {
+        let! data = requireChallengeHeader data
+        let! data = requireNtlmsspSignature data
+        let! data = requireChallengeMessageType data
+        let negotiateFlags = readUint32Le data 20
+        let serverChallenge = Array.sub data 24 8
+        let targetNameLen = int (readUint16Le data 12)
+        let targetNameOffset = int (readUint32Le data 16)
+        let! targetName =
+            match targetNameLen > 0 with
+            | false -> None |> Ok
+            | true ->
+                result {
+                    let! bytes = trySlicePayload data targetNameOffset targetNameLen
+                    return decodeTargetNameString negotiateFlags bytes |> Some
+                }
+        let targetInfoLen = int (readUint16Le data 40)
+        let targetInfoOffset = int (readUint32Le data 44)
+        let! targetInfo =
+            match targetInfoLen > 0 with
+            | false -> [] |> Ok
+            | true ->
+                result {
+                    let! _ = trySlicePayload data targetInfoOffset targetInfoLen
+                    return! parseAvPairs data targetInfoOffset targetInfoLen
+                }
+        return
+            { targetName = targetName
+              negotiateFlags = negotiateFlags
+              serverChallenge = serverChallenge
+              targetInfo = targetInfo }
+    }
 
 
 ///
