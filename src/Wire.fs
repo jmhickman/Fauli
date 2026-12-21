@@ -137,16 +137,21 @@ type IndefiniteStance =
 
 
 ///
-/// Enumerable leniency axes of a definite-length decoder. The long-form octet
-/// count is taken from the low nibble of the first length byte — the mask the
-/// two lenient parsers used; for strict DER the stances coincide with the
-/// historical Ldap 0x7F mask except for first-length bytes 0x91..0x94,
-/// 0xA1..0xA4 and the like (low nibble 1..4), which strict DER here accepts
-/// while the old Ldap-only decoder rejected them.
+/// Source of the long-form octet count from the first length byte. X.690
+/// §8.1.3.2 reads the count from the low 7 bits; Nibble is a documented
+/// legacy leniency of the BER parsers, not the spec rule.
+type LengthOctetCountMask =
+    | Nibble
+    | Low7Bits
+
+
+///
+/// Enumerable leniency axes of a definite-length decoder.
 type LengthPolicy =
     { Indefinite: IndefiniteStance
       MaxOctetCount: int option
-      AllowZeroOctets: bool }
+      AllowZeroOctets: bool
+      OctetCountMask: LengthOctetCountMask }
 
 
 ///
@@ -162,27 +167,35 @@ type LengthError =
 /// BER-side stance (Kerberos Parsing and ccache/kirbi TicketIngestion):
 /// indefinite 0x80 reads as length 0, zero-octet long forms (0x90 range)
 /// read as length 0, any octet count up to 15 accepted, truncated length
-/// bytes are the only failure.
+/// bytes are the only failure. The nibble mask reproduces both parsers
+/// exactly; it is legacy leniency, not the X.690 rule.
 let lenientBer : LengthPolicy =
     { Indefinite = AcceptAsZero
       MaxOctetCount = None
-      AllowZeroOctets = true }
+      AllowZeroOctets = true
+      OctetCountMask = Nibble }
 
 
 ///
 /// Strict DER stance (Ldap): indefinite 0x80 rejected, zero-octet long forms
 /// rejected, long-form octet counts limited to 1..4, truncated length bytes
-/// rejected.
+/// rejected. The count comes from the low 7 bits per X.690, which reproduces
+/// the historical Ldap decoder exactly — leading bytes 0x91..0x94 through
+/// 0xF1..0xF4 are rejected as oversized counts.
 let strictDer : LengthPolicy =
     { Indefinite = Reject
       MaxOctetCount = Some 4
-      AllowZeroOctets = false }
+      AllowZeroOctets = false
+      OctetCountMask = Low7Bits }
 
 
 ///
-/// Long-form octet count declared by the first length byte (low nibble).
-let lengthOctetCount (lenFirst : int) : int =
-    int (lenFirst &&& 0x0F)
+/// Long-form octet count declared by the first length byte under the policy's
+/// mask.
+let lengthOctetCount (policy : LengthPolicy) (lenFirst : int) : int =
+    match policy.OctetCountMask with
+    | Nibble -> lenFirst &&& 0x0F
+    | Low7Bits -> lenFirst &&& 0x7F
 
 
 ///
@@ -202,7 +215,7 @@ let decodeLength (policy : LengthPolicy) (data : byte array) (pos : int) : Resul
         match lenFirst < 128 with
         | true -> Ok(lenFirst, pos + 1)
         | false ->
-            let count = lengthOctetCount lenFirst
+            let count = lengthOctetCount policy lenFirst
             match lenFirst = 0x80, count = 0 with
             | true, _ ->
                 match policy.Indefinite with

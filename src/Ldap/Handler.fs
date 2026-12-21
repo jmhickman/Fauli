@@ -113,7 +113,7 @@ let private isShortForm (lenFirst : int) : bool =
 /// a small buffer and hands them to the shared strictDer decoder — no reader
 /// abstraction introduced.
 let private decodeLongLengthPrefix (stream : Stream) (lenFirst : int) : (byte array * int) option =
-    let octets = Array.zeroCreate (lengthOctetCount lenFirst)
+    let octets = Array.zeroCreate (lengthOctetCount strictDer lenFirst)
     match tryFillBuffer stream octets with
     | false -> None
     | true ->

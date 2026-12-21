@@ -34,7 +34,26 @@ let private matrix : (string * byte array * Expectation * Expectation) list =
         b [ 0x84uy; 0x01uy; 0x00uy; 0x00uy; 0x00uy ],
         Accepted(16777216, 5),
         Accepted(16777216, 5)
-        "zero octets 0x90 (non-indefinite zero)", b [ 0x90uy ], Accepted(0, 1), Rejected ZeroOctetsRejected
+        "zero octets 0x90 (nibble zero, low7 16)",
+        b [ 0x90uy ],
+        Accepted(0, 1),
+        Rejected(OctetCountTooLarge 16)
+        "exotic leading 0x91 (nibble 1, low7 17)",
+        b [ 0x91uy; 0x05uy ],
+        Accepted(5, 2),
+        Rejected(OctetCountTooLarge 17)
+        "exotic leading 0x94 (nibble 4, low7 20)",
+        b [ 0x94uy; 0x01uy; 0x02uy; 0x03uy; 0x04uy ],
+        Accepted(16909060, 5),
+        Rejected(OctetCountTooLarge 20)
+        "exotic leading 0xA1 (nibble 1, low7 33)",
+        b [ 0xA1uy; 0x05uy ],
+        Accepted(5, 2),
+        Rejected(OctetCountTooLarge 33)
+        "exotic leading 0xF4 (nibble 4, low7 116)",
+        b [ 0xF4uy; 0x01uy; 0x02uy; 0x03uy; 0x04uy ],
+        Accepted(16909060, 5),
+        Rejected(OctetCountTooLarge 116)
         "octet count 5",
         b [ 0x85uy; 0x00uy; 0x00uy; 0x00uy; 0x05uy; 0x2Auy ],
         Accepted(1322, 6),
