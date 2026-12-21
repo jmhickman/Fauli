@@ -1,0 +1,76 @@
+module Fauli.Tests.WireLengthPolicyTests
+
+open System
+open Xunit
+
+open Fauli.Wire
+
+
+// ============================================================================
+// Policy x edge-input matrix for Wire.decodeLength (refactor-plan 3.4 rev 4,
+// ruling B amendment). Every stance of lenientBer and strictDer is pinned
+// here; the per-parser adapters are pinned to these acceptance sets in their
+// own migration commits.
+// ============================================================================
+
+type private Expectation =
+    | Accepted of int * int
+    | Rejected of LengthError
+
+/// (row name, buffer with the length byte at pos 0, lenientBer verdict, strictDer verdict)
+let private matrix : (string * byte array * Expectation * Expectation) list =
+    let b (bytes: byte list) = Array.ofList bytes
+    [
+        "short form below boundary 127", b [ 0x7Buy ], Accepted(0x7B, 1), Accepted(0x7B, 1)
+        "short form boundary 127", b [ 0x7Fuy ], Accepted(127, 1), Accepted(127, 1)
+        "short form zero", b [ 0x00uy ], Accepted(0, 1), Accepted(0, 1)
+        "long form 1 octet", b [ 0x81uy; 0x05uy ], Accepted(5, 2), Accepted(5, 2)
+        "long form 2 octets", b [ 0x82uy; 0x01uy; 0x00uy ], Accepted(256, 3), Accepted(256, 3)
+        "long form 3 octets", b [ 0x83uy; 0x01uy; 0x00uy; 0x00uy ], Accepted(65536, 4), Accepted(65536, 4)
+        "long form 4 octets (strict boundary)",
+        b [ 0x84uy; 0x01uy; 0x00uy; 0x00uy; 0x00uy ],
+        Accepted(16777216, 5),
+        Accepted(16777216, 5)
+        "zero octets 0x90 (non-indefinite zero)", b [ 0x90uy ], Accepted(0, 1), Rejected ZeroOctetsRejected
+        "octet count 5",
+        b [ 0x85uy; 0x00uy; 0x00uy; 0x00uy; 0x05uy; 0x2Auy ],
+        Accepted(1322, 6),
+        Rejected(OctetCountTooLarge 5)
+        "indefinite 0x80", b [ 0x80uy ], Accepted(0, 1), Rejected IndefiniteRejected
+        "truncated long-form octets (3 declared, 2 present)",
+        b [ 0x83uy; 0x01uy; 0x02uy ],
+        Rejected TruncatedLengthBytes,
+        Rejected TruncatedLengthBytes
+        "long form at buffer end (no octets present)",
+        b [ 0x81uy ],
+        Rejected TruncatedLengthBytes,
+        Rejected TruncatedLengthBytes
+        "buffer end edge (no length byte)",
+        b [],
+        Rejected TruncatedLengthBytes,
+        Rejected TruncatedLengthBytes
+    ]
+
+let private check name (buffer: byte array) (policy: LengthPolicy) expectation =
+    match decodeLength policy buffer 0, expectation with
+    | Ok (length, nextPos), Accepted(expectedLen, expectedNext) ->
+        Assert.True(
+            (length = expectedLen && nextPos = expectedNext),
+            $"{name}: expected Ok({expectedLen}, {expectedNext}), got Ok({length}, {nextPos})")
+    | Error e, Rejected expected ->
+        Assert.True((e = expected), $"{name}: expected Error {expected}, got Error {e}")
+    | Ok (length, nextPos), Rejected expected ->
+        Assert.Fail($"{name}: expected Error {expected}, got Ok({length}, {nextPos})")
+    | Error e, Accepted _ ->
+        Assert.Fail($"{name}: expected acceptance, got Error {e}")
+
+[<Fact>]
+let ``decodeLength under lenientBer matches the pinned acceptance set`` () =
+    for name, buffer, lenientExpectation, _ in matrix do
+        check name buffer lenientBer lenientExpectation
+
+
+[<Fact>]
+let ``decodeLength under strictDer matches the pinned acceptance set`` () =
+    for name, buffer, _, strictExpectation in matrix do
+        check name buffer strictDer strictExpectation

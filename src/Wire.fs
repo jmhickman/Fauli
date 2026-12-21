@@ -121,3 +121,101 @@ let readUint32Le (arr : byte array) (offset : int) : uint32 =
     ||| (uint32 arr.[offset + 1] <<< 8)
     ||| (uint32 arr.[offset + 2] <<< 16)
     ||| (uint32 arr.[offset + 3] <<< 24)
+
+
+// ---------------------------------------------------------------------------
+// Policy-parameterized definite-length decode (refactor-plan §3.4, ruling B
+// amendment). One mechanism; the acceptance stances live in named policies,
+// the error channel stays boundary-owned via thin per-parser adapters.
+// ---------------------------------------------------------------------------
+
+///
+/// Stance on the BER indefinite-length marker 0x80.
+type IndefiniteStance =
+    | Reject
+    | AcceptAsZero
+
+
+///
+/// Enumerable leniency axes of a definite-length decoder. The long-form octet
+/// count is taken from the low nibble of the first length byte — the mask the
+/// two lenient parsers used; for strict DER the stances coincide with the
+/// historical Ldap 0x7F mask except for first-length bytes 0x91..0x94,
+/// 0xA1..0xA4 and the like (low nibble 1..4), which strict DER here accepts
+/// while the old Ldap-only decoder rejected them.
+type LengthPolicy =
+    { Indefinite: IndefiniteStance
+      MaxOctetCount: int option
+      AllowZeroOctets: bool }
+
+
+///
+/// Shared length-decode failure; each parser maps it into its own channel.
+type LengthError =
+    | IndefiniteRejected
+    | ZeroOctetsRejected
+    | OctetCountTooLarge of int
+    | TruncatedLengthBytes
+
+
+///
+/// BER-side stance (Kerberos Parsing and ccache/kirbi TicketIngestion):
+/// indefinite 0x80 reads as length 0, zero-octet long forms (0x90 range)
+/// read as length 0, any octet count up to 15 accepted, truncated length
+/// bytes are the only failure.
+let lenientBer : LengthPolicy =
+    { Indefinite = AcceptAsZero
+      MaxOctetCount = None
+      AllowZeroOctets = true }
+
+
+///
+/// Strict DER stance (Ldap): indefinite 0x80 rejected, zero-octet long forms
+/// rejected, long-form octet counts limited to 1..4, truncated length bytes
+/// rejected.
+let strictDer : LengthPolicy =
+    { Indefinite = Reject
+      MaxOctetCount = Some 4
+      AllowZeroOctets = false }
+
+
+///
+/// Long-form octet count declared by the first length byte (low nibble).
+let lengthOctetCount (lenFirst : int) : int =
+    int (lenFirst &&& 0x0F)
+
+
+///
+/// Decode a definite length at pos (the length byte itself), honoring the
+/// policy. Returns (contentLength, contentStartPos) or a LengthError.
+let decodeLength (policy : LengthPolicy) (data : byte array) (pos : int) : Result<int * int, LengthError> =
+    let foldOctets (start : int) (count : int) : int =
+        let rec loop p stop acc =
+            match p >= stop with
+            | true -> acc
+            | false -> loop (p + 1) stop (acc <<< 8 ||| int data.[p])
+        loop start (start + count) 0
+    match pos >= data.Length with
+    | true -> TruncatedLengthBytes |> Error
+    | false ->
+        let lenFirst = int data.[pos]
+        match lenFirst < 128 with
+        | true -> Ok(lenFirst, pos + 1)
+        | false ->
+            let count = lengthOctetCount lenFirst
+            match lenFirst = 0x80, count = 0 with
+            | true, _ ->
+                match policy.Indefinite with
+                | AcceptAsZero -> Ok(0, pos + 1)
+                | Reject -> IndefiniteRejected |> Error
+            | false, true ->
+                match policy.AllowZeroOctets with
+                | true -> Ok(0, pos + 1)
+                | false -> ZeroOctetsRejected |> Error
+            | false, false ->
+                match policy.MaxOctetCount with
+                | Some maxCount when count > maxCount -> OctetCountTooLarge count |> Error
+                | _ ->
+                    match pos + 1 + count > data.Length with
+                    | true -> TruncatedLengthBytes |> Error
+                    | false -> Ok(foldOctets (pos + 1) count, pos + 1 + count)
