@@ -232,15 +232,24 @@ flags + three shifted MS-NLMP constants); plus `1ff550a`
 - `P-B` pipelined double-send of first frames is timing-flaky on this
   DC (accepted in two runs, RST in two); single frames are deterministic.
 
-### Owner decisions (verbatim, with recommendations)
+### Owner decisions — RULINGS (2026-12-21, supersedes the recommendations below)
 
-1. **`buildApReqMutual` — delete.** Unwired; this DC sends no AP-REP
-   subkey (secLen=0), mutual-auth path never taken. Recommend: delete.
-2. **`getTgtWithEtype` — delete.** Zero references; lab ran green
-   without it. Recommend: delete.
-3. **Type3 pass-through vs intersection — unify on intersection.**
-   Conservative key-derivation direction; the SMB `type3Flags = id`
-   pass-through is the outlier. Recommend: intersection.
+1. **`buildApReqMutual` — KEEP.** Owner plumbed it deliberately for
+   eventual mutual-auth consumers. Annotated in-code (`8cf7e1b`):
+   mutual-auth AP-REP verification path, intentionally unwired until a
+   consumer requests mutual authentication; the AP-REQ itself is wired
+   and exercised by every Kerberos bind; this DC observed sending no
+   AP-REP (secLen=0). Dead-code reviews must not re-propose deletion.
+2. **`getTgtWithEtype` — DELETE.** Approved and executed (`d1b84f0`):
+   function removed, no unit test existed, doc mentions updated in
+   `docs/deadcode-report.md` (A3).
+3. **Type3 intersection vs passthrough — PENDING.** Owner rules after
+   receiving the overseer explanation; nothing changed in `src/Ntlm`.
+   The lab carries an informational gate reporting the pending state
+   (`5f6c8e4`), which is why it appears as a FINDING in the tally.
+
+*Original recommendations, kept for the record: 1 delete, 2 delete,
+3 unify on intersection.*
 
 ## Stage 7 — non-DC endpoints, the framing defect, and the discriminator matrix
 
@@ -296,21 +305,26 @@ all-FF-FID QUERY_DIRECTORY (use CREATE+QUERY+CLOSE).
 
 The owner's data point said Mitsuki's negotiate context advertises CCM
 only. On the wire (three runs) Mitsuki's response lists GCM first and
-Fauli negotiates AES-128-GCM; the gate keeps this as an honest FINDING
-rather than re-labeling the observation. Everything else matched the
+Fauli negotiates AES-128-GCM. Owner accepted the wire truth
+(2026-12-21); the gate expectation now reads AES-128-GCM and the bind
+gate is a PASS observation (`5f6c8e4`). Everything else matched the
 owner's data exactly: dialect 3.11, signing enforced, 42 entries in
 `\data` (signed AND encrypted reads, `outLen=3928`).
 
-### Stage 7 tally
+### Stage 7 tally — FINAL
 
-27 gates: **25 PASS, 2 FINDING, 0 FAIL** (`labrun70`). FINDINGS: the
-environmental LDAP fileShare discovery from Stage 6, and the Mitsuki
-GCM-against-CCM observation above. DC regression set unchanged at
-19 PASS + the same environmental FINDING.
+28 gates: **26 PASS, 2 FINDING, 0 FAIL** (`labrun71`). FINDINGS, both
+known-intentional: the environmental LDAP fileShare discovery from
+Stage 6, and the Type3 intersection-vs-passthrough gate holding the
+owner's PENDING ruling. DC regression set unchanged at 19 PASS + the
+same environmental FINDING. Suite 327/327 at every commit.
 
-### Commit chain (Stage 7)
+### Commit chain (Stage 7 + rulings)
 
 `2c19901` advertisement restore + Samba oracle gates -> `b90f65c`
 FLAGS@42 framing fix -> `3e59f3b` Samba-compat read path with relay
-byte-diff evidence -> `1bce084` AES-256 audit proof (327/327) -> this
-report -> release 2026.12.1.
+byte-diff evidence -> `1bce084` AES-256 audit proof (327/327) ->
+`6babbd9` Stage 7 report -> `5c294f6` release 2026.12.1 -> Fiewport
+`18380ec` (189/189) -> `5f6c8e4` mitsuki wire-truth + Type3-pending
+gate -> `8cf7e1b` KEEP annotation -> `d1b84f0` DELETE executed -> this
+report.
