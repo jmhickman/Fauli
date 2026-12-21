@@ -68,8 +68,9 @@ let private ccFull =
        + "414d504c452e434f4d000000047573657200000001000000010000000b45"
        + "58414d504c452e434f4d000000047573657200000002000000020000000b"
        + "4558414d504c452e434f4d000000066b72627467740000000b4558414d50"
-       + "4c452e434f4d001200205555555555555555555555555555555555555555"
-       + "55555555555555555555555567748580677485806775d700677dc00001e1"
+       + "4c452e434f4d001200000020"
+       + System.String('5', 64)
+       + "67748580677485806775d700677dc00001e1"
        + "00000000000000000000000000000b5449434b4554425954455300000000")
 
 [<Fact>]
@@ -88,11 +89,14 @@ let ``cross-implementation MIT-grammar v4 ccache parses to published-layout fiel
 
 
 // Self-consistency with a wire pin: writeCcache must emit the v4 keyblock with
-// the enctype ONCE (00 12 00 20 before 32*0x55 key bytes; the pre-fix writer
-// emitted 00 12 00 12 00 20). Provenance: MIT ccache_file_format.rst, the
-// duplicate enctype is version 3 only.
+// the enctype ONCE (16-bit) then a 32-bit length: 00 12 00 00 00 20 before
+// 32*0x55 key bytes. Re-pinned 2026-12-21: the previous 16-bit length pin
+// (00 12 00 20) contradicted MIT kinit output — lab-low.ccache carries
+// 0012 | 00000020 — and the overseer adjudicated 32-bit keyblock lengths for
+// all versions (MIT ccache_file_format.rst). The v3 duplicate-enctype shape
+// (00 12 00 12 00 20) must still not appear.
 [<Fact>]
-let ``writeCcache emits a single-enctype v4 keyblock and round-trips through parseCcache`` () =
+let ``writeCcache emits a single-enctype 32-bit-length v4 keyblock and round-trips through parseCcache`` () =
     let tgt : TgtResult =
         { TgtResult.ticketBytes = [| 0x01uy; 0x02uy; 0x03uy |]
           sessionKey =
@@ -104,8 +108,8 @@ let ``writeCcache emits a single-enctype v4 keyblock and round-trips through par
           serverTime = None }
     let written = writeCcache tgt
     let hex = toHex written
-    Assert.True(hex.Contains "001200205555", "keyblock must be enctype-once: 00 12 00 20 then key bytes")
-    Assert.False(hex.Contains "00120012", "duplicate v3 enctype must not appear in a v4 keyblock")
+    Assert.True(hex.Contains "0012000000205555", "keyblock must be enctype-once 16-bit + 32-bit length: 00 12 00 00 00 20 then key bytes")
+    Assert.False(hex.Contains "0012001200000020", "duplicate v3 enctype must not appear in a v4 keyblock")
     match parseCcache written with
     | Ok cred ->
         Assert.Equal("ROUNDTRIP.COM", cred.clientRealm)

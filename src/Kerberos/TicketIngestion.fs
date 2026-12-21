@@ -418,14 +418,16 @@ let private ccacheReadPrincipal (r : CcacheReader) : Result<(int * string list *
 
 
 ///
-/// Parse a KeyBlockV4: enctype appears ONCE in version 4. The duplicate enctype
-/// is version-3-only (MIT doc/formats/ccache_file_format.rst: "enctype (16 bits)
-/// [repeated twice in version 3]"); this reader rejects other versions at the
-/// version gate (parseCcacheVersioned), so the duplicate is never consumed here.
+/// Parse a KeyBlockV4: enctype ONCE, 16-bit, then a 32-bit keyblock length.
+/// Widths byte-pinned 2026-12-21 against MIT kinit output (lab-low.ccache
+/// carries 0012 | 00000020 | 32-byte aes256 key): the length is 32-bit in
+/// every ccache version (v1/v2 use 16-bit lengths); the enctype stays
+/// 16-bit in v4. The duplicate enctype is version-3-only; the version gate
+/// (parseCcacheVersioned) rejects other versions.
 let private ccacheReadKeyBlockV4 (r : CcacheReader) : Result<Key * CcacheReader, TicketParseError> =
     result {
         let! keyType, r = ccacheReadUint16 r
-        let! keyLen, r = ccacheReadUint16 r
+        let! keyLen, r = ccacheReadUint32 r
         let! keyValue, r = ccacheReadBytes r (int keyLen)
         return
             ({ enctype = enum<EncryptionType> (int keyType)
@@ -704,13 +706,15 @@ let private toUnixTimestamp (dt : DateTime) : uint32 =
 
 
 ///
-/// Write mini-header + default header entry for ccache v4.
+/// Write mini-header + default header entry for ccache v4, byte-matched to
+/// MIT kinit output (lab-low.ccache): version 0x0504, header length 16-bit
+/// (12), one header entry tag=1 taglen=8 with eight zero data bytes.
 let private writeCcacheHeader (w : CcacheWriter) : unit =
     writeUint16BE w 0x0504us
     writeUint16BE w 12us
     writeUint16BE w 1us
     writeUint16BE w 8us
-    writeBytes w [| 0xFFuy; 0xFFuy; 0xFFuy; 0xFFuy; 0x00uy; 0x00uy; 0x00uy; 0x00uy |]
+    writeBytes w (Array.zeroCreate 8)
 
 
 ///
@@ -733,13 +737,13 @@ let private writeKrbtgtPrincipal (w : CcacheWriter) (realm : string) : unit =
 
 
 ///
-/// Write KeyBlockV4 for the TGT session key: enctype appears ONCE in version 4
-/// (the duplicate is version-3-only; see the reader comment at
-/// ccacheReadKeyBlockV4).
+/// Write KeyBlockV4 for the TGT session key: enctype ONCE (16-bit) then a
+/// 32-bit keyblock length (mirror of ccacheReadKeyBlockV4; byte-pinned to
+/// MIT kinit output 2026-12-21).
 let private writeSessionKeyBlock (w : CcacheWriter) (tgt : TgtResult) : unit =
     let keyBytes = tgt.sessionKey.contents
     writeUint16BE w (uint16 tgt.sessionKeyType)
-    writeUint16BE w (uint16 keyBytes.Length)
+    writeUint32BE w (uint32 keyBytes.Length)
     writeBytes w keyBytes
 
 

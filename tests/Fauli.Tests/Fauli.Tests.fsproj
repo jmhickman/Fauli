@@ -10,11 +10,15 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <EmbeddedResource Include="fixtures/lab-low.ccache" />
+  </ItemGroup>
+  <ItemGroup>
     <Compile Include="KerberosInternalsTests.fs" />
     <Compile Include="AsReqWirePins.fs" />
     <Compile Include="KerberosPureTests.fs" />
     <Compile Include="NtlmTests.fs" />
     <Compile Include="TicketIngestionTests.fs" />
+    <Compile Include="CcacheInteropLab.fs" />
     <Compile Include="SmbSigningTests.fs" />
     <Compile Include="ServiceDiscoveryTests.fs" />
     <Compile Include="LdapWireTests.fs" />
