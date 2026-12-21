@@ -10,6 +10,7 @@ open Fauli.GssApi
 open Fauli.Ntlm.Auth
 open Fauli.Ntlm.Encoding
 open Fauli.Ntlm.Crypto
+open Fauli.Ntlm.Spnego
 open Fauli.Smb.Signing
 open Fauli.Smb.Encryption
 open Fauli.Wire
@@ -68,10 +69,8 @@ type private ContextCursor =
 /// NTLM Type1 exchange plus identity, threaded through Type2/Type3 SESSION_SETUP.
 type private NtlmSetup =
     { state : SmbNegotiateState
-      user : string
-      domain : string
-      password : string
-      workstation : string
+      policy : NtlmSpnegoPolicy
+      creds : NtlmSpnegoCreds
       type1 : byte array
       sessionId1 : uint64
       req1 : byte array
@@ -747,51 +746,13 @@ let private smbNtlmType1Flags : uint32 =
 
 
 ///
-/// Clamp a machine name into a 15-char NetBIOS-style workstation label.
-let private clampWorkstationName (name : string) : string =
-    match String.IsNullOrWhiteSpace name with
-    | false when name.Length <= 15 -> name.ToUpperInvariant()
-    | false -> name.Substring(0, 15).ToUpperInvariant()
-    | _ -> "DESKTOP-HRMDRV"
-
-
-///
-/// Workstation name for NTLM — host-derived, not a hardcoded tool banner.
-let private ntlmWorkstationName () : string =
-    clampWorkstationName Environment.MachineName
-
-
-let private buildSmbNtlmType1 (domain : string) (workstation : string) : byte array =
-    encodeNegotiateMessage smbNtlmType1Flags (Some domain) (Some workstation)
-
-
-///
-/// True when bytes start with the NTLMSSP signature and are long enough for Type2.
-let private looksLikeNtlmType2 (t : byte array) : bool =
-    t.Length >= 32
-    && t.[0..6] = [| 0x4Euy; 0x54uy; 0x4Cuy; 0x4Duy; 0x53uy; 0x53uy; 0x50uy |]
-
-
-///
-/// Scan buffer for NTLMSSP signature and return the tail from that offset.
-let private findNtlmPayload (blob : byte array) : byte array option =
-    let ntlmSig = Fauli.Constants.ntlmsspSignature
-    let rec loop i =
-        match i + 8 > blob.Length with
-        | true -> None
-        | false when Array.sub blob i 8 = ntlmSig ->
-            Some (Array.sub blob i (blob.Length - i))
-        | false -> loop (i + 1)
-    loop 0
-
-
-///
-/// Extract NTLMSSP Type2 bytes from a SPNEGO security blob (or raw NTLM).
-let private extractNtlmType2FromBlob (blob1 : byte array) : byte array =
-    let _, mechOpt = parseSnegoNegTokenResp blob1
-    match mechOpt with
-    | Some t when looksLikeNtlmType2 t -> t
-    | _ -> defaultArg (findNtlmPayload blob1) [||]
+/// SMB transport stance for the shared NTLM-SPNEGO pipeline: full
+/// challenge-flag pass-through for Type3, SMB's own workstation fallback
+/// (docs/spnego-map.md, divergences 2 and 3 — kept, not unified).
+let private smbNtlmSpnegoPolicy : NtlmSpnegoPolicy =
+    { type1Flags = smbNtlmType1Flags
+      type3Flags = id
+      workstationFallback = "DESKTOP-HRMDRV" }
 
 
 ///
@@ -824,17 +785,13 @@ let private ntlmPreauthOpt (state : SmbNegotiateState) (req1 : byte array) (resp
 
 
 ///
-/// After Type2 challenge is parsed, complete Type3 SESSION_SETUP and finalize.
-let private completeNtlmSessionAfterChallenge (setup : NtlmSetup) (type2Bytes : byte array) (challenge : ChallengeMessage) : Result<SmbSessionState, AuthError> =
-    let ntlmV2 = computeNtlmV2Response setup.password setup.user setup.domain challenge
-    let type3 =
-        buildAuthenticateMessage
-            challenge.negotiateFlags ntlmV2 setup.type1 type2Bytes setup.domain setup.user setup.workstation
-    let token3 = wrapNtlmNegTokenResp type3
+/// After the shared pipeline produced the wrapped Type3: send the final
+/// SESSION_SETUP and finalize the session.
+let private continueNtlmAfterType3 (setup : NtlmSetup) (type3 : NtlmType3) : Result<SmbSessionState, AuthError> =
     let req3 =
         concat2
             (buildSmb2Header 0x0001us 2UL setup.sessionId1 0u 1us)
-            (buildSessionSetupRequest token3 0UL)
+            (buildSessionSetupRequest type3.token 0UL)
     let resp3 = sendRaw setup.state.stream req3
     let sessionId3, status3, _, sessionFlags = parseSessionSetupResponse resp3
     match status3 = ntStatusSuccess || status3 = ntStatusMoreProcessing with
@@ -842,23 +799,18 @@ let private completeNtlmSessionAfterChallenge (setup : NtlmSetup) (type2Bytes : 
     | true ->
         finalizeSessionState setup.state
             { sessionId = preferSessionId sessionId3 setup.sessionId1
-              sessionKey = truncateSessionKey ntlmV2.exportedSessionKey
+              sessionKey = truncateSessionKey type3.ntlmV2.exportedSessionKey
               preauthOpt = ntlmPreauthOpt setup.state setup.req1 setup.resp1 req3
               sessionFlags = sessionFlags }
 
 
-let private completeFromDecodedChallenge (setup : NtlmSetup) (type2Bytes : byte array) : Result<SmbSessionState, AuthError> =
-    match decodeChallengeMessage type2Bytes with
-    | Error e -> e |> Error
-    | Ok challenge -> completeNtlmSessionAfterChallenge setup type2Bytes challenge
-
-
 ///
-/// Continue NTLM after Type2 bytes are extracted.
+/// Continue NTLM after Type2 bytes are extracted: shared challenge-sequence
+/// core (validate, decode, compute, wrap), then the SMB leg-2 exchange.
 let private continueNtlmAfterType2 (setup : NtlmSetup) (type2Bytes : byte array) : Result<SmbSessionState, AuthError> =
-    match type2Bytes.Length < 32 with
-    | true -> ProtocolAuthenticationRejected |> Error
-    | false -> completeFromDecodedChallenge setup type2Bytes
+    match completeType3 setup.policy setup.creds setup.type1 (requireValidType2 type2Bytes) with
+    | Error e -> e |> Error
+    | Ok type3 -> continueNtlmAfterType3 setup type3
 
 
 ///
@@ -867,9 +819,11 @@ let private continueNtlmAfterType2 (setup : NtlmSetup) (type2Bytes : byte array)
 let private smbNtlmSessionSetup (state : SmbNegotiateState) (authParams : NtlmResponseParams) : Result<SmbSessionState, AuthError> =
     let (UserName user) = authParams.userName
     let (DomainName domain) = authParams.domain
-    let (Password password) = authParams.password
-    let workstation = ntlmWorkstationName ()
-    let type1 = buildSmbNtlmType1 domain workstation
+    let (Password pwd) = authParams.password
+    let policy = smbNtlmSpnegoPolicy
+    let workstation = ntlmWorkstationName policy
+    let creds = { user = user; domain = domain; password = pwd; workstation = workstation }
+    let type1 = buildType1 policy creds
     let token1 = wrapNtlmSpnego type1
     let req1 = concat2 (buildSmb2Header 0x0001us 1UL 0UL 0u 1us) (buildSessionSetupRequest token1 0UL)
     let resp1 = sendRaw state.stream req1
@@ -877,13 +831,11 @@ let private smbNtlmSessionSetup (state : SmbNegotiateState) (authParams : NtlmRe
     match status1 = ntStatusMoreProcessing, blob1Opt with
     | false, _ | true, None -> ProtocolAuthenticationRejected |> Error
     | true, Some blob1 ->
-        extractNtlmType2FromBlob blob1
+        extractType2 blob1
         |> continueNtlmAfterType2
             { state = state
-              user = user
-              domain = domain
-              password = password
-              workstation = workstation
+              policy = policy
+              creds = creds
               type1 = type1
               sessionId1 = sessionId1
               req1 = req1
