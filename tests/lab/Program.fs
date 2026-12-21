@@ -980,24 +980,25 @@ let internal mitsukiNtlm : ProtocolHandlerParams =
           domain = DomainName "MITSUKI"
           password = Password pw }
 
-/// Third-party NAS (Samba-derived), dialect 3.11, signing enforced,
-/// negotiate context advertises CCM ONLY -> negotiated suite is CCM,
-/// the same suite the DC arms. Doubles as the hypothesis-(a)
-/// discriminator: mitsuki-encrypted-green + samba-encrypted-red proves
-/// NTLM cipher keys are fine and the fault is GCM framing; both red
-/// means the NTLM encryption key path is the fault. (Owner data,
-/// 2026-12-21.)
+/// Third-party NAS (Samba-derived), dialect 3.11, signing enforced.
+/// Owner data said "negotiate context advertises CCM ONLY"; the wire
+/// shows GCM-first and AES-128-GCM negotiated in every run - expectation
+/// updated to wire truth (owner accepted, 2026-12-21). This is the same
+/// suite Samba picks, so Mitsuki green + Samba green proves the NTLM
+/// cipher keys and framing against two independent third-party servers.
+/// Discriminator role unchanged: mitsuki-green + samba-red would have
+/// proven a GCM-framing-only fault (it did, pre-b90f65c).
 let gateMitsuki () =
     match handleSmb mitsukiHost false mitsukiNtlm with
     | Ok resp ->
         let (AuthSmb s) = resp.connection
-        gate "Mitsuki NTLM bind + negotiate (CCM-only server)"
-            "session up, signing on, cipher AES-128-CCM (3.11)"
+        gate "Mitsuki NTLM bind + negotiate (GCM-first, wire truth)"
+            "session up, signing on, cipher AES-128-GCM (3.11)"
             (sprintf "sessionId=0x%016X signing=%b cipher=%s"
                 s.SessionId s.SigningKey.IsSome (sambaCipherOf s))
             (s.SigningKey.IsSome
              && (match s.Encryption with
-                 | Some e -> e.Cipher = Aes128Ccm
+                 | Some e -> e.Cipher = Aes128Gcm
                  | None -> false))
         try
             let stP, tidP, dumpP = treeConnectEx s s.NextMessageId "192.168.10.5" "data" 1 None
@@ -1024,30 +1025,37 @@ let gateMitsuki () =
                 if stE = 0u then
                     let qSt, qLen, qCnt =
                         queryDirectoryRaw s2 (s2.NextMessageId + 1UL) tidE 2
-                    gate "Mitsuki encrypted tree + read (NTLM cipher keys, CCM)"
+                    gate "Mitsuki encrypted tree + read (NTLM cipher keys, GCM)"
                         "0x00000000 tree + encrypted read, entries=42"
                         (sprintf "tree=0x%08X read=0x%08X outLen=%u entries=%d"
                             stE qSt qLen qCnt)
                         (qSt = 0u && qCnt = 42)
                 else
-                    gate "Mitsuki encrypted tree + read (NTLM cipher keys, CCM)"
+                    gate "Mitsuki encrypted tree + read (NTLM cipher keys, GCM)"
                         "0x00000000 tree + encrypted read, entries=42"
                         (sprintf "tree=0x%08X" stE) false
             with e ->
-                gate "Mitsuki encrypted tree + read (NTLM cipher keys, CCM)"
+                gate "Mitsuki encrypted tree + read (NTLM cipher keys, GCM)"
                     "0x00000000 tree + encrypted read, entries=42"
                     (sprintf "exception %s" e.Message) false
         | Error er ->
-            gate "Mitsuki encrypted tree + read (NTLM cipher keys, CCM)"
+            gate "Mitsuki encrypted tree + read (NTLM cipher keys, GCM)"
                 "0x00000000 tree + encrypted read, entries=42"
                 (sprintf "armed session: %A" er) false
     | Error er ->
-        gate "Mitsuki NTLM bind + negotiate (CCM-only server)"
-            "session up with AES-128-CCM" (sprintf "%A" er) false
+        gate "Mitsuki NTLM bind + negotiate (GCM-first, wire truth)"
+            "session up with AES-128-GCM" (sprintf "%A" er) false
 
 let main () =
     let sw = Diagnostics.Stopwatch.StartNew()
     gateType1Flags ()
+    // Owner ruling PENDING (2026-12-21): Type3 negotiate-flag derivation,
+    // intersection vs id-passthrough. Nothing changed in src/Ntlm until
+    // the ruling lands; this gate reports the pending state as a FINDING.
+    gate "Type3 flag derivation: intersection vs passthrough"
+        "owner ruling pending - passthrough retained unchanged"
+        "src/Ntlm type3Flags = id passthrough; overseer explanation sent, awaiting ruling"
+        false
     // NTLM token capture on loopback-forwarded transports (owner decision data)
     let tapHost =
         match Host.create "127.0.0.1" with
