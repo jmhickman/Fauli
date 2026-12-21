@@ -69,7 +69,7 @@ let private ccFull =
        + "55555555555555555555555567748580677485806775d700677dc00001e1"
        + "00000000000000000000000000000b5449434b4554425954455300000000")
 
-[<Fact(Skip = "FINDING (report-only, production untouched): parseCcache rejects a grammar-valid MIT v4 ccache with InvalidCcacheFormat. MIT doc/formats/ccache_file_format.rst: keyblock enctype is duplicated only in version 3; Fauli ccacheReadKeyBlockV4.skipDuplicateEtype consumes a second enctype field in v4, so a real MIT file misparses. Expected: Ok user@EXAMPLE.COM -> krbtgt, keytype 18, key 55*32, endtime 2025-01-02, ticket TICKETBYTES. Actual: Error InvalidCcacheFormat.")>]
+[<Fact(Skip = "CONFIRMED-DEFERRED-DEFECT (overseer-confirmed against MIT doc/formats/ccache_file_format.rst: \"enctype (16 bits) [repeated twice in version 3]\" - the duplication is version 3 only). Fauli ccacheReadKeyBlockV4.skipDuplicateEtype consumes a second enctype field in v4, so a real MIT v4 ccache is rejected with InvalidCcacheFormat. Expected: Ok user@EXAMPLE.COM -> krbtgt, keytype 18, key 55*32, endtime 2025-01-02, ticket TICKETBYTES. Actual: Error InvalidCcacheFormat. Fix is a wire-visible format change (writer must stop duplicating too); deferred pending owner decision.")>]
 let ``cross-implementation MIT-grammar v4 ccache parses to published-layout fields`` () =
     match parseCcache ccFull with
     | Ok cred ->
@@ -84,21 +84,33 @@ let ``cross-implementation MIT-grammar v4 ccache parses to published-layout fiel
     | Error e -> failwith $"parseCcache rejected a valid MIT-grammar v4 ccache: {e}"
 
 // ---------------------------------------------------------------------------
-// Cross-implementation kirbi (RFC 4120 5.3 tags: key[0] cname[1] crealm[2]
-// expiry[5] srealm[10] sname[11]; implicit Kerberos tagging).
+// Cross-implementation kirbi, RFC 4120 section 5.3 ASN.1 verbatim:
+//   KRB-CRED    ::= [APPLICATION 22] SEQUENCE { pvno [0], msg-type [1],
+//                     tickets [2] SEQUENCE OF Ticket, enc-part [3] EncryptedData }
+//   KrbCredInfo ::= SEQUENCE { key [0], prealm [1], pname [2], flags [3],
+//                     authtime [4], starttime [5], endtime [6], renew-till [7],
+//                     srealm [8], sname [9], caddr [10] }
+// Context values are EXPLICITLY tagged (inner TLV present), which is the
+// convention Fauli's BER layer decodes (Parsing.tryParseContextInner) and the
+// one its own kirbi encoder and the pre-existing TicketIngestionTests use.
+// Real-world kirbi files tag implicitly and encrypt the enc-part under the
+// session key; that is a design note, not a vector.
 // ---------------------------------------------------------------------------
 let private kirbi =
     unhex (
-       "66d230d0a034613230300201051b0b4558414d504c452e434f4da21e8003"
-       + "020101a11730151b066b72627467741b0b4558414d504c452e434f4da398"
-       + "30968003020112828f6d8d308ba0893087a0293027800302011281205555"
-       + "555555555555555555555555555555555555555555555555555555555555"
-       + "a10f8003020101a10830061b0475736572820b4558414d504c452e434f4d"
-       + "850f32303235303130323030303030305a8a0b4558414d504c452e434f4d"
-       + "ab1e8003020101a11730151b066b72627467741b0b4558414d504c452e43"
-       + "4f4d")
+       "7682013430820130a003020105a103020116a2383036613430320201051b"
+       + "0b4558414d504c452e434f4da220301ea003020102a11730151b066b7262"
+       + "7467741b0b4558414d504c452e434f4da381e93081e6a003020112a281de"
+       + "0481db7d81d83081d5a081d23081cf3081cca02b3029a003020112a12204"
+       + "205555555555555555555555555555555555555555555555555555555555"
+       + "555555a10d1b0b4558414d504c452e434f4da211300fa003020101a10830"
+       + "061b0475736572a411180f32303235303130313030303030305aa511180f"
+       + "32303235303130313030303030305aa611180f3230323530313032303030"
+       + "3030305aa711180f32303235303130383030303030305aa80d1b0b455841"
+       + "4d504c452e434f4da920301ea003020102a11730151b066b72627467741b"
+       + "0b4558414d504c452e434f4d")
 
-[<Fact(Skip = "FINDING (report-only, production untouched): parseKirbi rejects an RFC 4120 5.3 conformant KRB-CRED with InvalidKirbiFormat. parseKrbCredInfo reads cname at [2], crealm at [1], serverRealm at [8], serverName at [9], endtime at [6]; RFC 4120 5.3 KrbCredInfo defines cname[1], crealm[2], expiry[5], authz-data[8], ticket[9], srealm[10], sname[11] - with the RFC tags serverName can never match krbtgt. Expected: Ok user@EXAMPLE.COM -> krbtgt, keytype 18, key 55*32, endtime 2025-01-02. Actual: Error InvalidKirbiFormat.")>]
+[<Fact>]
 let ``cross-implementation RFC-4120 kirbi parses to section-5.3 fields`` () =
     match parseKirbi kirbi with
     | Ok cred ->
@@ -109,6 +121,11 @@ let ``cross-implementation RFC-4120 kirbi parses to section-5.3 fields`` () =
         Assert.Equal(EncryptionType.AES256_CTS_HMAC_SHA1_96, cred.sessionKey.enctype)
         Assert.Equal(String('5', 64), cred.sessionKey.contents |> toHex)
         Assert.Equal(DateTime(2025, 1, 2, 0, 0, 0, DateTimeKind.Utc), cred.endtime.Value)
+        // ticket paired from the KRB-CRED tickets [2] field, not from KrbCredInfo
+        Assert.Equal
+            ("613430320201051b0b4558414d504c452e434f4da220301ea003020102a11730151b"
+             + "066b72627467741b0b4558414d504c452e434f4d",
+             cred.ticketBytes |> toHex)
     | Error e -> failwith $"parseKirbi rejected an RFC-4120-conformant kirbi: {e}"
 
 [<Fact>]
