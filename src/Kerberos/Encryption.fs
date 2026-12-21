@@ -4,6 +4,7 @@ module internal Fauli.Kerberos.Encryption
 open System
 open System.Security.Cryptography
 open System.Text
+open Fauli.Wire
 
 open Fauli.Constants
 
@@ -50,26 +51,6 @@ module public KeyUsage =
     let ApReqAuthCksum = 10
     let ApReqAuth = 11
     let ApRepEncPart = 12
-
-
-let private concat2 (a : byte array) (b : byte array) : byte array =
-    let result = Array.zeroCreate<byte> (a.Length + b.Length)
-    Array.Copy(a, 0, result, 0, a.Length)
-    Array.Copy(b, 0, result, a.Length, b.Length)
-    result
-
-
-let private concatMany (arrays : byte array array) : byte array =
-    let result = Array.zeroCreate<byte> (arrays |> Array.sumBy Array.length)
-    let rec copyLoop idx offset =
-        match idx < arrays.Length with
-        | false -> ()
-        | true ->
-            Array.Copy(arrays.[idx], 0, result, offset, arrays.[idx].Length)
-            copyLoop (idx + 1) (offset + arrays.[idx].Length)
-    copyLoop 0 0
-    
-    result
 
 
 let private xorBytes (a : byte array) (b : byte array) : byte array =
@@ -478,14 +459,6 @@ let private md4G u v w = u &&& v ||| (u &&& w) ||| (v &&& w)
 let private md4H u v w = u ^^^ v ^^^ w
 
 
-let private uint32FromLe (arr : byte array) (off : int) : uint32 =
-    uint32 arr.[off] ||| (uint32 arr.[off + 1] <<< 8) ||| (uint32 arr.[off + 2] <<< 16) ||| (uint32 arr.[off + 3] <<< 24)
-
-
-let private uint32ToLe (v : uint32) : byte array =
-    [| byte (v &&& 0xFFu); byte (v >>> 8 &&& 0xFFu); byte (v >>> 16 &&& 0xFFu); byte (v >>> 24 &&& 0xFFu) |]
-
-
 ///
 /// Round 1: sequential X, shifts 3/7/11/19.
 let private md4Round1 =
@@ -550,7 +523,7 @@ let private md4Pad (input : byte array) : byte array =
 
 
 let private loadBlock (padded : byte array) (blockStart : int) : uint32 array =
-    Array.init 16 (fun i -> uint32FromLe padded (blockStart + i * 4))
+    Array.init 16 (fun i -> readUint32Le padded (blockStart + i * 4))
 
 
 let private processBlock (h : Md4Reg) (x : uint32 array) : Md4Reg =
