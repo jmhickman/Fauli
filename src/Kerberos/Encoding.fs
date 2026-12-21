@@ -9,6 +9,7 @@ module internal Fauli.Kerberos.Encoding
 
 open System
 open System.Text
+open Fauli.Wire
 
 
 type TagClass =
@@ -54,27 +55,6 @@ type Authenticator =
 type EncodeAuthenticator = Authenticator -> byte array
 
 
-let private concat2 (a : byte array) (b : byte array) : byte array =
-    let result = Array.zeroCreate<byte> (a.Length + b.Length)
-    Array.Copy(a, 0, result, 0, a.Length)
-    Array.Copy(b, 0, result, a.Length, b.Length)
-    
-    result
-
-
-let private concatMany (arrays : byte array array) : byte array =
-    let result = Array.zeroCreate<byte> (arrays |> Array.sumBy Array.length)
-    let rec copyLoop idx offset =
-        match idx < arrays.Length with
-        | false -> ()
-        | true ->
-            Array.Copy(arrays.[idx], 0, result, offset, arrays.[idx].Length)
-            copyLoop (idx + 1) (offset + arrays.[idx].Length)
-    copyLoop 0 0
-    
-    result
-
-
 let private encodeTag (tagClass : TagClass) (construction : TagConstruction) (tagNumber : int) : byte array =
     match tagNumber < 31 with
     | true -> [| byte (int tagClass <<< 6) ||| byte construction ||| byte tagNumber |]
@@ -88,21 +68,8 @@ let private encodeTag (tagClass : TagClass) (construction : TagConstruction) (ta
         |> concat2 [| byte (int tagClass <<< 6) ||| byte construction ||| 0x1Fuy |]
 
 
-let private encodeLength (len : int) : byte array =
-    match len < 128 with
-    | true -> [| byte len |]
-    | false ->
-        let lenBytes = BitConverter.GetBytes(uint32 len) |> Array.rev
-        let rec findStart (arr : byte array) idx =
-            if idx < arr.Length - 1 && arr.[idx] = 0uy then findStart arr (idx + 1)
-            else idx
-        let actualBytes = Array.sub lenBytes (findStart lenBytes 0) (lenBytes.Length - findStart lenBytes 0)
-        concat2 [| byte (0x80 ||| actualBytes.Length) |] actualBytes
-
-
 let encodeTlv (tagBytes : byte array) (value : byte array) : byte array =
-    let lenBytes = encodeLength value.Length
-    concatMany [| tagBytes; lenBytes; value |]
+    derTlv tagBytes value
 
 
 let encodeInteger (value : int) : byte array =
