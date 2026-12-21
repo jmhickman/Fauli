@@ -707,3 +707,21 @@ let ``writeCcache full roundtrip with real .kirbi data`` () =
             Assert.Fail($"parseCcache failed on kirbi-derived ccache: {e}")
     | Error e ->
         Assert.Fail($"parseKirbi failed on real data: {e}")
+
+
+// ============================================================================
+// 8. Malformed kirbi — truncated BER length bytes must yield an error value,
+//    not an exception (total-function rule, plan §6; Stage 3 ruling B fix).
+// ============================================================================
+
+[<Fact>]
+let ``parseKirbi reports truncated length bytes as ParseError instead of throwing`` () =
+    // KRB-CRED: [APPL 22] { SEQUENCE { pvno [0] = 5,
+    //   enc-part [3] = EncryptedData { etype [0] = 18, cipher [2] = OCTET STRING(30 00) },
+    //   trailing [5] primitive with long-form length declaring 3 octets, 1 present } }
+    let fixture =
+        System.Convert.FromHexString "76173015a003020105a30b3009a00112a20404023000a98300"
+
+    match parseKirbi fixture with
+    | Error (ParseError msg) -> Assert.Equal("truncated BER length", msg)
+    | other -> failwith $"expected Error(ParseError \"truncated BER length\"), got {other}"

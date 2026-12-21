@@ -217,25 +217,37 @@ let private skipHighTagNumber (data : byte array) (pos : int) : int =
 
 ///
 /// Decode definite BER length at lenBytePos → (contentStart, contentEnd).
-let private decodeDefiniteLength (data : byte array) (lenBytePos : int) : int * int =
-    let lenByte = data.[lenBytePos]
-    match lenByte &&& 0x80uy = 0uy with
-    | true ->
-        let contentStart = lenBytePos + 1
-        contentStart, contentStart + int lenByte
+/// Total-function rule (plan §6): truncated length bytes return an error value
+/// instead of throwing (owner-approved Stage 3 fix; previously IndexOutOfRange).
+/// Leniency contract — kept separate from the Parsing and Ldap decoders by
+/// owner ruling (no merge): indefinite 0x80 reads as length 0, octet counts
+/// 0..15 accepted. Wire holds only the shared encoder.
+let private decodeDefiniteLength (data : byte array) (lenBytePos : int) : Result<int * int, TicketParseError> =
+    let truncated = ParseError "truncated BER length" |> Error
+    match lenBytePos >= data.Length with
+    | true -> truncated
     | false ->
-        let numLenBytes = int (lenByte &&& 0x0Fuy)
-        let rec foldLen i p acc =
-            match i >= numLenBytes with
-            | true -> acc, p
-            | false -> foldLen (i + 1) (p + 1) (acc <<< 8 ||| int data.[p])
-        let length, contentStart = foldLen 0 (lenBytePos + 1) 0
-        contentStart, contentStart + length
+        let lenByte = data.[lenBytePos]
+        match lenByte &&& 0x80uy = 0uy with
+        | true ->
+            let contentStart = lenBytePos + 1
+            Ok(contentStart, contentStart + int lenByte)
+        | false ->
+            let numLenBytes = int (lenByte &&& 0x0Fuy)
+            match lenBytePos + 1 + numLenBytes > data.Length with
+            | true -> truncated
+            | false ->
+                let rec foldLen i p acc =
+                    match i >= numLenBytes with
+                    | true -> acc, p
+                    | false -> foldLen (i + 1) (p + 1) (acc <<< 8 ||| int data.[p])
+                let length, contentStart = foldLen 0 (lenBytePos + 1) 0
+                Ok(contentStart, contentStart + length)
 
 
 ///
 /// Returns (contentStart, contentEnd) for the TLV at pos.
-let private parseTlvBytes (data : byte array) (pos : int) : int * int =
+let private parseTlvBytes (data : byte array) (pos : int) : Result<int * int, TicketParseError> =
     let tagByte = data.[pos]
     let afterTag = pos + 1
     let tagNumLow = int (tagByte &&& 0x1Fuy)
@@ -248,13 +260,14 @@ let private parseTlvBytes (data : byte array) (pos : int) : int * int =
 
 ///
 /// List of (tlvStart, nextPos) for each item in a BER sequence span.
-let private parseSequenceItems (data : byte array) (start : int) (end_ : int) : (int * int) list =
+let private parseSequenceItems (data : byte array) (start : int) (end_ : int) : Result<(int * int) list, TicketParseError> =
     let rec loop pos acc =
         match pos >= end_ with
-        | true -> List.rev acc
+        | true -> Ok(List.rev acc)
         | false ->
-            let _, nextPos = parseTlvBytes data pos
-            loop nextPos ((pos, nextPos) :: acc)
+            match parseTlvBytes data pos with
+            | Error e -> e |> Error
+            | Ok (_, nextPos) -> loop nextPos ((pos, nextPos) :: acc)
     loop start []
 
 
@@ -270,18 +283,31 @@ let private findTicketsContextOffset (rawData : byte array) (seqItems : (int * i
 
 ///
 /// Extract full Ticket TLVs from the original KRB-CRED bytes.
-let private extractRawTickets (rawData : byte array) : byte array list =
-    let appCs, _ = parseTlvBytes rawData 0
-    let seqCs, seqCe = parseTlvBytes rawData appCs
-    let seqItems = parseSequenceItems rawData seqCs seqCe
-    
-    match findTicketsContextOffset rawData seqItems with
-    | None -> []
-    | Some ticketsCtx ->
-        let ctxCs, _ = parseTlvBytes rawData ticketsCtx
-        let ticketSeqCs, ticketSeqCe = parseTlvBytes rawData ctxCs
-        parseSequenceItems rawData ticketSeqCs ticketSeqCe
-        |> List.map (fun (tlvStart, nextPos) -> Array.sub rawData tlvStart (nextPos - tlvStart))
+let private extractRawTickets (rawData : byte array) : Result<byte array list, TicketParseError> =
+    match parseTlvBytes rawData 0 with
+    | Error e -> e |> Error
+    | Ok (appCs, _) ->
+        match parseTlvBytes rawData appCs with
+        | Error e -> e |> Error
+        | Ok (seqCs, seqCe) ->
+            match parseSequenceItems rawData seqCs seqCe with
+            | Error e -> e |> Error
+            | Ok seqItems ->
+                match findTicketsContextOffset rawData seqItems with
+                | None -> Ok []
+                | Some ticketsCtx ->
+                    match parseTlvBytes rawData ticketsCtx with
+                    | Error e -> e |> Error
+                    | Ok (ctxCs, _) ->
+                        match parseTlvBytes rawData ctxCs with
+                        | Error e -> e |> Error
+                        | Ok (ticketSeqCs, ticketSeqCe) ->
+                            parseSequenceItems rawData ticketSeqCs ticketSeqCe
+                            |> Result.map
+                                (fun items ->
+                                    items
+                                    |> List.map (fun (tlvStart, nextPos) ->
+                                        Array.sub rawData tlvStart (nextPos - tlvStart)))
 
 
 ///
@@ -301,9 +327,12 @@ let private ticketInfoSequence (encFields : BerValue list) : BerValue list =
 ///
 /// Build credential list with paired ticket TLVs from a parsed EncKrbCredPart.
 let private credentialsFromEncKrbCredPart (rawData : byte array) (encFields : BerValue list) : Result<KirbiCredInfo, TicketParseError> =
-    parseKrbCredInfoList (ticketInfoSequence encFields)
-    |> List.mapi (rawData |> extractRawTickets |> pairCredWithTicket)
-    |> findTgtInKirbi
+    match extractRawTickets rawData with
+    | Error e -> e |> Error
+    | Ok rawTickets ->
+        parseKrbCredInfoList (ticketInfoSequence encFields)
+        |> List.mapi (pairCredWithTicket rawTickets)
+        |> findTgtInKirbi
 
 
 ///
