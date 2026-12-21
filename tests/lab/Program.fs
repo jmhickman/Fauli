@@ -319,7 +319,7 @@ let internal treeConnectEx (sess : SmbSession) (msgId : uint64) (hostStr : strin
     let resp = readNetbiosMessage sess.Stream
     let plain = if resp.Length > 0 && resp.[0] = 0xFDuy then decryptSmbTransform encFor resp else resp
     // SMB2 header: Status at 8, TreeId at 36
-    BitConverter.ToUInt32(plain, 8), BitConverter.ToUInt32(plain, 36), hex plain 24
+    BitConverter.ToUInt32(plain, 8), BitConverter.ToUInt32(plain, 36), hex plain 64
 
 let internal treeConnect (sess : SmbSession) (msgId : uint64) (share : string) : uint32 * uint32 * string =
     treeConnectEx sess msgId dcHost share 1 None
@@ -809,6 +809,97 @@ let private sambaChoseGcm (s : SmbSession) =
     | Some e -> e.Cipher = Aes128Gcm
     | None -> false
 
+/// QUERY_DIRECTORY on an established tree; mode 1 = signed plaintext,
+/// mode 2 = encrypted (sign-inner-then-transform). Returns
+/// (status, outputBufferLength, entryCount) — entryCount walks the
+/// FILE_DIRECTORY_INFO NextEntryOffset chain.
+let private sealSendRecv (sess : SmbSession) (mode : int) (msgId : uint64) (cmd : uint16) (treeId : uint32) (body : byte array) : byte array =
+    let unsigned = Array.append (buildSmb2Header cmd msgId sess.SessionId treeId 1us) body
+    let inner =
+        match sess.SigningKey with
+        | Some sk -> signMessage (toSigningDialect sess.Dialect) sess.SessionKey (Some sk) unsigned
+        | None -> unsigned
+    let wire =
+        match mode with
+        | 2 ->
+            let enc =
+                match sess.Encryption with
+                | Some e -> e
+                | None -> failwith "sealSendRecv: no encryption context"
+            encryptSmbMessage enc sess.SessionId inner
+        | _ -> inner
+    let framed = wrapNetbiosMessage wire
+    sess.Stream.Write(framed, 0, framed.Length)
+    sess.Stream.Flush()
+    let resp = readNetbiosMessage sess.Stream
+    let isTf = resp.Length > 0 && resp.[0] = 0xFDuy
+    // Samba with `smb encrypt = required` answers plaintext IO on the
+    // encrypt-required share with an ENCRYPTED denial; decrypt with the
+    // session keys to read the real status in mode 1 too.
+    match sess.Encryption with
+    | Some e -> if isTf then decryptSmbTransform e resp else resp
+    | None -> resp
+
+
+let private queryDirectoryRaw (sess : SmbSession) (msgId : uint64) (treeId : uint32) (mode : int) : uint32 * uint32 * int =
+    // Samba (unlike Windows) has no tree-relative all-FF FID path for
+    // QUERY_DIRECTORY: the all-FF FID fails its open-table lookup with
+    // NT_STATUS_FILE_CLOSED. Real clients (smbclient's `ls`, verified
+    // against 127.0.0.2 via opcode counts) do CREATE + QUERY + CLOSE.
+    // MS-SMB2 2.2.13 CREATE (impacket SMB2Create, 56B fixed):
+    //   SS(2)=57 | SecFlags(1) | Oplock(1) | Impersonation(4)=2
+    //   | SmbCreateFlags(8) | Reserved(8) | DesiredAccess(4)=0x00100089
+    //   | FileAttributes(4)=0x80 | ShareAccess(4)=7 | Disposition(4)=1
+    //   | Options(4)=0x20 (FILE_DIRECTORY_FILE) | NameOffset(2)=0
+    //   | NameLength(2)=0 | CtxOffset(4) | CtxLength(4)   [name = share root]
+    // (Samba's parser: dyn_offset = 64 + actual body length; NameOffset
+    // must be 0 when NameLength is 0, else >= dyn_offset (120 for the
+    // 56-byte fixed body — an earlier 88 got INVALID_PARAMETER).
+    // Response FileId at 64+64 = 128.
+    // RELAY BYTE-DIFF (127.0.0.3:4445 capture, smbclient accepted CREATE
+    // body, 2026-12-21): smbclient sends a 57-BYTE body — the 56-byte
+    // fixed part plus one trailing pad byte — with NameOffset=120,
+    // NameLength=0, Impersonation=2, SS=57. A 56-byte body is rejected
+    // with STATUS_INVALID_PARAMETER by Samba's generic dispatch
+    // (minimum in-body size = StructureSize); Windows accepts it.
+    // That leniency gap is the whole CREATE finding — Fiewport note.)
+    let createBody =
+        Array.concat
+            [| le16 57us; [| 0uy; 0uy |]; le32 2u; Array.zeroCreate 16
+               le32 0x00100089u; le32 0x80u; le32 7u; le32 1u; le32 0x20u
+               le16 120us; le16 0us; le32 0u; le32 0u; [| 0uy |] |]
+    let createResp = sealSendRecv sess mode msgId 5us treeId createBody
+    let createSt = BitConverter.ToUInt32(createResp, 8)
+    if createSt <> 0u then createSt, 0u, -1
+    else
+        let fid = createResp.[128 .. 143]
+        let pattern = Encoding.Unicode.GetBytes "*"
+        let qBody =
+            Array.concat
+                [| le16 33us; [| 1uy; 0uy |]; le32 0u
+                   fid
+                   le16 96us; le16 (uint16 pattern.Length); le32 65536u
+                   pattern |]
+        let plain = sealSendRecv sess mode (msgId + 1UL) 14us treeId qBody
+        let st = BitConverter.ToUInt32(plain, 8)
+        // SMB2 QUERY_DIRECTORY response body @64: SS(2)=9,
+        // OutputBufferOffset(2)@66, OutputBufferLength(4)@68.
+        let outLen = BitConverter.ToUInt32(plain, 68)
+        printfn "    (QDIR mode=%d head=%s)" mode (hex plain 48)
+        let mutable count = 0
+        if st = 0u && outLen > 0u then
+            let off = int (BitConverter.ToUInt16(plain, 66))
+            let start = if off >= 64 then off else 72
+            let mutable p = start
+            while p + 4 <= plain.Length && count < 4096 do
+                count <- count + 1
+                let nxt = int (BitConverter.ToUInt32(plain, p))
+                if nxt = 0 then p <- plain.Length else p <- p + nxt
+        // CLOSE the handle (msgId+2) so the session leaves no open FIDs.
+        let cBody = Array.concat [| le16 24us; le16 0us; le32 0u; fid |]
+        ignore (sealSendRecv sess mode (msgId + 2UL) 6us treeId cBody)
+        st, outLen, count
+
 let gateSambaGcm () =
     match handleSmb sambaHost false sambaNtlm with
     | Ok resp ->
@@ -818,12 +909,37 @@ let gateSambaGcm () =
             (sprintf "sessionId=0x%016X signing=%b cipher=%s"
                 s.SessionId s.SigningKey.IsSome (sambaCipherOf s))
             (s.SigningKey.IsSome && sambaChoseGcm s)
+        // NTLM signed-only discriminator against Samba: SS + signing +
+        // plaintext tree connect + signed read. If this fails, the NTLM
+        // key path itself disagrees with Samba and transforms are
+        // irrelevant; if it passes, the fault is isolated to cipher keys
+        // or GCM framing. (Owner-directed experiment order, 2026-12-21.)
+        try
+            let stP, tidP, dumpP = treeConnectEx s s.NextMessageId "127.0.0.2" "testshare" 1 None
+            printfn "    (samba signed tree head=%s)" dumpP
+            if stP = 0u then
+                let qSt, qLen, qCnt =
+                    queryDirectoryRaw s (s.NextMessageId + 1UL) tidP 1
+                gate "Samba NTLM signed tree + read (plaintext)"
+                    "0x00000000 tree; read SUCCESS or ACCESS_DENIED (encrypt-required share policy)"
+                    (sprintf "tree=0x%08X treeId=%u read=0x%08X outLen=%u entries=%d"
+                        stP tidP qSt qLen qCnt)
+                    ((qSt = 0u && qLen > 0u) || qSt = 0xC0000022u)
+            else
+                gate "Samba NTLM signed tree + read (plaintext)"
+                    "0x00000000 tree + directory read (NTLM signing vs Samba proven)"
+                    (sprintf "tree=0x%08X (plaintext tree connect rejected on encrypt-required share)" stP) false
+        with e ->
+            gate "Samba NTLM signed tree + read (plaintext)"
+                "0x00000000 tree + directory read (NTLM signing vs Samba proven)"
+                (sprintf "exception %s" e.Message) false
         match handleSmb sambaHost true sambaNtlm with
         | Ok resp2 ->
             let (AuthSmb s2) = resp2.connection
             try
-                let status, treeId, _ =
+                let status, treeId, dumpE =
                     treeConnectEx s2 s2.NextMessageId "127.0.0.2" "testshare" 2 None
+                printfn "    (samba encrypted tree head=%s)" dumpE
                 gate "Samba encrypted tree connect (GCM seal round-trip)"
                     "0x00000000 treeId>=1, transform response decrypted"
                     (sprintf "cipher=%s status=0x%08X treeId=%u"
@@ -831,41 +947,11 @@ let gateSambaGcm () =
                     (status = 0u && sambaChoseGcm s2)
                 // real share read: QUERY_DIRECTORY over the encrypted tree
                 if status = 0u then
-                    let pattern = Encoding.Unicode.GetBytes "*"
-                    let body =
-                        Array.concat
-                            [| le16 33us; [| 1uy; 1uy |]; le32 0u; le32 0u
-                               le32 65536u; le16 88us
-                               le16 (uint16 pattern.Length); le32 0u; pattern |]
-                    let unsigned =
-                        Array.append
-                            (buildSmb2Header 14us (s2.NextMessageId + 1UL)
-                                s2.SessionId treeId 1us)
-                            body
-                    let inner =
-                        match s2.SigningKey with
-                        | Some sk ->
-                            signMessage (toSigningDialect s2.Dialect)
-                                s2.SessionKey (Some sk) unsigned
-                        | None -> unsigned
-                    let enc =
-                        match s2.Encryption with
-                        | Some e -> e
-                        | None -> failwith "samba: no encryption context"
-                    let framed = wrapNetbiosMessage (encryptSmbMessage enc s2.SessionId inner)
-                    s2.Stream.Write(framed, 0, framed.Length)
-                    s2.Stream.Flush()
-                    let plain =
-                        let resp = readNetbiosMessage s2.Stream
-                        if resp.Length > 0 && resp.[0] = 0xFDuy then
-                            decryptSmbTransform enc resp
-                        else
-                            resp
-                    let qStatus = BitConverter.ToUInt32(plain, 8)
-                    let outLen = BitConverter.ToUInt32(plain, 40)
+                    let qStatus, outLen, qCnt =
+                        queryDirectoryRaw s2 (s2.NextMessageId + 1UL) treeId 2
                     gate "Samba share read (encrypted QUERY_DIRECTORY)"
                         "0x00000000, OutputBufferLength>0 (directory entry decrypted)"
-                        (sprintf "status=0x%08X outputLength=%u" qStatus outLen)
+                        (sprintf "status=0x%08X outputLength=%u entries=%d" qStatus outLen qCnt)
                         (qStatus = 0u && outLen > 0u)
             with e ->
                 gate "Samba encrypted tree connect (GCM seal round-trip)"
@@ -877,6 +963,87 @@ let gateSambaGcm () =
     | Error er ->
         gate "Samba negotiate + NTLM session (GCM-only server)"
             "session up with AES-128-GCM" (sprintf "%A" er) false
+
+let mitsukiHost =
+    match Host.create "192.168.10.5" with
+    | Ok h -> h
+    | Error e -> failwithf "mitsuki host: %A" e
+
+let internal mitsukiNtlm : ProtocolHandlerParams =
+    let pw =
+        match Environment.GetEnvironmentVariable "FAULI_MITSUKI_PASSWORD" with
+        | null -> failwith "FAULI_MITSUKI_PASSWORD not set"
+        | v -> v
+    ProtocolHandlerParams.NtlmResponse
+        { authResponse = NtlmAuthResponse [||]
+          userName = UserName "person"
+          domain = DomainName "MITSUKI"
+          password = Password pw }
+
+/// Third-party NAS (Samba-derived), dialect 3.11, signing enforced,
+/// negotiate context advertises CCM ONLY -> negotiated suite is CCM,
+/// the same suite the DC arms. Doubles as the hypothesis-(a)
+/// discriminator: mitsuki-encrypted-green + samba-encrypted-red proves
+/// NTLM cipher keys are fine and the fault is GCM framing; both red
+/// means the NTLM encryption key path is the fault. (Owner data,
+/// 2026-12-21.)
+let gateMitsuki () =
+    match handleSmb mitsukiHost false mitsukiNtlm with
+    | Ok resp ->
+        let (AuthSmb s) = resp.connection
+        gate "Mitsuki NTLM bind + negotiate (CCM-only server)"
+            "session up, signing on, cipher AES-128-CCM (3.11)"
+            (sprintf "sessionId=0x%016X signing=%b cipher=%s"
+                s.SessionId s.SigningKey.IsSome (sambaCipherOf s))
+            (s.SigningKey.IsSome
+             && (match s.Encryption with
+                 | Some e -> e.Cipher = Aes128Ccm
+                 | None -> false))
+        try
+            let stP, tidP, dumpP = treeConnectEx s s.NextMessageId "192.168.10.5" "data" 1 None
+            printfn "    (mitsuki signed tree head=%s)" dumpP
+            let qSt, qLen, qCnt =
+                if stP = 0u then queryDirectoryRaw s (s.NextMessageId + 1UL) tidP 1
+                else (stP, 0u, -1)
+            gate "Mitsuki signed tree + read (42 entries expected)"
+                "0x00000000 tree, read status 0, entries=42"
+                (sprintf "tree=0x%08X treeId=%u read=0x%08X outLen=%u entries=%d"
+                    stP tidP qSt qLen qCnt)
+                (stP = 0u && qSt = 0u && qCnt = 42)
+        with e ->
+            gate "Mitsuki signed tree + read (42 entries expected)"
+                "0x00000000 tree, read status 0, entries=42"
+                (sprintf "exception %s" e.Message) false
+        match handleSmb mitsukiHost true mitsukiNtlm with
+        | Ok resp2 ->
+            let (AuthSmb s2) = resp2.connection
+            try
+                let stE, tidE, dumpE =
+                    treeConnectEx s2 s2.NextMessageId "192.168.10.5" "data" 2 None
+                printfn "    (mitsuki encrypted tree head=%s)" dumpE
+                if stE = 0u then
+                    let qSt, qLen, qCnt =
+                        queryDirectoryRaw s2 (s2.NextMessageId + 1UL) tidE 2
+                    gate "Mitsuki encrypted tree + read (NTLM cipher keys, CCM)"
+                        "0x00000000 tree + encrypted read, entries=42"
+                        (sprintf "tree=0x%08X read=0x%08X outLen=%u entries=%d"
+                            stE qSt qLen qCnt)
+                        (qSt = 0u && qCnt = 42)
+                else
+                    gate "Mitsuki encrypted tree + read (NTLM cipher keys, CCM)"
+                        "0x00000000 tree + encrypted read, entries=42"
+                        (sprintf "tree=0x%08X" stE) false
+            with e ->
+                gate "Mitsuki encrypted tree + read (NTLM cipher keys, CCM)"
+                    "0x00000000 tree + encrypted read, entries=42"
+                    (sprintf "exception %s" e.Message) false
+        | Error er ->
+            gate "Mitsuki encrypted tree + read (NTLM cipher keys, CCM)"
+                "0x00000000 tree + encrypted read, entries=42"
+                (sprintf "armed session: %A" er) false
+    | Error er ->
+        gate "Mitsuki NTLM bind + negotiate (CCM-only server)"
+            "session up with AES-128-CCM" (sprintf "%A" er) false
 
 let main () =
     let sw = Diagnostics.Stopwatch.StartNew()
@@ -916,6 +1083,7 @@ let main () =
     kdfCrossCheck ()
     replayProbes "ad-test-low"
     gateSambaGcm ()
+    gateMitsuki ()
 
     let passed = results |> Seq.filter snd |> Seq.length
     printfn "\n=== summary: %d/%d gates passed in %ds ===" passed results.Count (sw.Elapsed.Seconds)
