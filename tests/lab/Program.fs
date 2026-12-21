@@ -258,37 +258,40 @@ let private decryptSmbTransform (enc : SmbEncryption) (packet : byte array) : by
         gcm.Decrypt(nonce, ct, tag, pt, aad)
     pt
 
-let internal treeConnectEx (sess : SmbSession) (msgId : uint64) (hostStr : string) (share : string) (mode : int) : uint32 * uint32 * string =
-    // mode: 0 = plain, 1 = signed, 2 = encrypted (transform header)
+let internal treeConnectEx (sess : SmbSession) (msgId : uint64) (hostStr : string) (share : string) (mode : int) (encOverride : SmbEncryption option) : uint32 * uint32 * string =
+    // mode: 0 = plain, 1 = signed, 2 = encrypted (transform header);
+    // encOverride swaps the session cipher for the encrypted variant probes.
     let path = Encoding.Unicode.GetBytes(sprintf "\\\\%s\\%s" hostStr share)
     let header = buildSmb2Header 3us msgId sess.SessionId 0xFFFFFFFFu 1us
     let body =
         Array.concat
             [| le16 9us; le16 0us; le16 72us; le32 (uint32 path.Length); path |]
     let unsigned = Array.append header body
+    let encFor = defaultArg encOverride (match sess.Encryption with Some e -> e | None -> { Cipher = Aes128Gcm; EncryptionKey = [||]; DecryptionKey = [||] })
     let wire =
-        match mode, sess.SigningKey, sess.Encryption with
-        | 2, _, Some enc ->
-            let pkt = encryptSmbMessage enc sess.SessionId unsigned
-            printfn "    (transform: cipher=%A wireLen=%d head=%s" enc.Cipher pkt.Length (hex pkt 52)
+        match mode, sess.SigningKey with
+        | 2, _ ->
+            let pkt = encryptSmbMessage encFor sess.SessionId unsigned
+            printfn "    (transform: cipher=%A wireLen=%d head=%s" encFor.Cipher pkt.Length (hex pkt 52)
+            printfn "     inner-plain: %s)" (hex unsigned 48)
             let dbg =
                 match System.Environment.GetEnvironmentVariable "BH_AGENT_WORKSPACE" with
                 | null -> "last-transform.bin"
                 | ws -> System.IO.Path.Join(ws, "last-transform.bin")
             System.IO.File.WriteAllBytes(dbg, pkt)
             pkt
-        | 1, Some sk, _ -> signMessage (toSigningDialect sess.Dialect) sess.SessionKey (Some sk) unsigned
+        | 1, Some sk -> signMessage (toSigningDialect sess.Dialect) sess.SessionKey (Some sk) unsigned
         | _ -> unsigned
     let framed = wrapNetbiosMessage wire
     sess.Stream.Write(framed, 0, framed.Length)
     sess.Stream.Flush()
     let resp = readNetbiosMessage sess.Stream
-    let plain = if resp.Length > 0 && resp.[0] = 0xFDuy then decryptSmbTransform sess.Encryption.Value resp else resp
+    let plain = if resp.Length > 0 && resp.[0] = 0xFDuy then decryptSmbTransform encFor resp else resp
     // SMB2 header: Status at 8, TreeId at 36
     BitConverter.ToUInt32(plain, 8), BitConverter.ToUInt32(plain, 36), hex plain 24
 
 let internal treeConnect (sess : SmbSession) (msgId : uint64) (share : string) : uint32 * uint32 * string =
-    treeConnectEx sess msgId dcHost share 1
+    treeConnectEx sess msgId dcHost share 1 None
 
 let internal gateAdminControl (sess : SmbSession) : unit =
     let gateName = "SMB ADMIN$ control connect (administrator)"
@@ -301,7 +304,7 @@ let internal gateAdminControl (sess : SmbSession) : unit =
         else
             let label, msgId, hostStr, mode = plainVariants.[i]
             try
-                let status, treeId, _ = treeConnectEx sess msgId hostStr "ADMIN$" mode
+                let status, treeId, _ = treeConnectEx sess msgId hostStr "ADMIN$" mode None
                 if status = 0u then
                     gate gateName "STATUS_SUCCESS on some variant" (sprintf "%s -> 0x%08X treeId=%u" label status treeId) true
                 else
@@ -321,12 +324,31 @@ let internal gateAdminControl (sess : SmbSession) : unit =
                 printfn "     encKey=%s" (hex enc.EncryptionKey 16)
                 printfn "     decKey=%s)" (hex enc.DecryptionKey 16)
                 try
-                    let status, treeId, _ = treeConnectEx s (s.NextMessageId + 1UL) dcHost "ADMIN$" 2
+                    let status, treeId, _ = treeConnectEx s (s.NextMessageId + 1UL) dcHost "ADMIN$" 2 None
                     gate gateName "STATUS_SUCCESS on some variant"
                         (sprintf "plain: %s; encrypted/fresh-session/msgid+1 -> 0x%08X treeId=%u" plainLog status treeId) (status = 0u)
                 with e ->
+                    // Cipher-stance probe: server may want CCM despite GCM
+                    // being listed. Fresh session (RST killed the GCM one),
+                    // AES-128-CCM keys from the same KDF inputs.
+                    let ccmProbe =
+                        match authenticate (mkRequest ConnectionType.SMB "administrator") with
+                        | Ok { connection = AuthSmb s2 } ->
+                            match deriveEncryptionKeys SMB311 s2.SessionKey Aes128Ccm s2.PreauthHash with
+                            | Ok (kEnc, kDec) ->
+                                let ccm =
+                                    { Cipher = Aes128Ccm
+                                      EncryptionKey = kEnc
+                                      DecryptionKey = kDec }
+                                try
+                                    let st, tid, _ = treeConnectEx s2 (s2.NextMessageId + 1UL) dcHost "ADMIN$" 2 (Some ccm)
+                                    sprintf "ccm-probe -> 0x%08X treeId=%u" st tid
+                                with e2 ->
+                                    sprintf "ccm-probe: exception %s" e2.Message
+                            | Error er -> sprintf "ccm-probe: derive failed %A" er
+                        | _ -> "ccm-probe: fresh session setup failed"
                     gate gateName "STATUS_SUCCESS on some variant"
-                        (sprintf "plain: %s; encrypted/fresh-session: exception %s" plainLog e.Message) false
+                        (sprintf "plain: %s; encrypted/gcm: exception %s; %s" plainLog e.Message ccmProbe) false
             | None ->
                 gate gateName "STATUS_SUCCESS on some variant" (sprintf "plain: %s; no encryption context on fresh session" plainLog) false
         | _ -> gate gateName "STATUS_SUCCESS on some variant" (sprintf "plain: %s; fresh session setup failed" plainLog) false
@@ -351,7 +373,7 @@ let internal gateShareRead (discovered : string array) (sess : SmbSession) =
         else
             let share = candidates.[i]
             try
-                let status, treeId, dump = treeConnectEx sess msgId dcHost share 1
+                let status, treeId, dump = treeConnectEx sess msgId dcHost share 1 None
                 msgId <- msgId + 1UL
                 if status = 0u then
                     gate gateName "STATUS_SUCCESS (0x00000000)"
@@ -371,7 +393,7 @@ let internal gateShareRead (discovered : string array) (sess : SmbSession) =
         | Some _ ->
             let share = if candidates.Length > 0 then candidates.[0] else "it"
             try
-                let status, treeId, dump = treeConnectEx sess msgId dcHost share 2
+                let status, treeId, dump = treeConnectEx sess msgId dcHost share 2 None
                 msgId <- msgId + 1UL
                 if status = 0u then
                     gate gateName "STATUS_SUCCESS (0x00000000)"
@@ -422,6 +444,10 @@ let private startTap (listenPort : int) (remoteHost : string) (remotePort : int)
     let pump (dir : string) (fromS : Stream) (toS : Stream) : unit =
         Threading.Tasks.Task.Run(fun () ->
             let acc = ResizeArray<byte>()
+            let raw =
+                match System.Environment.GetEnvironmentVariable "BH_AGENT_WORKSPACE" with
+                | null -> null
+                | ws -> System.IO.File.Create(System.IO.Path.Join(ws, sprintf "tap-%d-%s.bin" listenPort dir))
             let buf = Array.zeroCreate 16384
             try
                 let mutable running = true
@@ -430,10 +456,12 @@ let private startTap (listenPort : int) (remoteHost : string) (remotePort : int)
                     if n > 0 then
                         toS.Write(buf, 0, n)
                         toS.Flush()
+                        if raw <> null then (raw.Write(buf, 0, n); raw.Flush())
                         acc.AddRange(buf.[0 .. n - 1])
                         ignore (scanNtlm dir (acc.ToArray()) (acc.Count - n))
                     else running <- false
             with _ -> ()
+            if raw <> null then (raw :> System.IDisposable).Dispose()
             try toS.Close() with _ -> ())
         |> ignore
     Threading.Tasks.Task.Run(fun () ->
@@ -455,9 +483,16 @@ let internal gateTapRun (transport : string) (f : unit -> Result<AuthenticatedRe
     Threading.Thread.Sleep 300
     let newLines = tapLog |> Seq.skip before |> Seq.toList
     let desc, ok, _ = describe res
+    let keyNote =
+        match res with
+        | Ok { connection = AuthSmb s } ->
+            sprintf " [sessKey=%s preauth=%s]"
+                (hex s.SessionKey 32)
+                (match s.PreauthHash with Some h -> hex h 64 | None -> "none")
+        | _ -> ""
     let saw2 = newLines |> List.exists (fun s -> s.Contains "type2")
     let saw3 = newLines |> List.exists (fun s -> s.Contains "type3")
-    let observed = sprintf "%s tokens: %s" desc (String.concat " | " newLines)
+    let observed = sprintf "%s tokens: %s%s" desc (String.concat " | " newLines) keyNote
     gate
         (sprintf "NTLM token tap %s (Type2/Type3 flags)" transport)
         "bind Ok; received Type2 and outgoing Type3 flags DWORDs logged"
