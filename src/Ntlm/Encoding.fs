@@ -5,6 +5,7 @@ open System
 open System.Text
 
 open Fauli.Domain
+open Fauli.Wire
 
 
 type AvId =
@@ -140,27 +141,6 @@ let defaultNegotiateFlags : uint32 =
     NtlmFlags.NegotiateKeyExch |||
     NtlmFlags.Negotiate128 |||
     NtlmFlags.Negotiate56
-
-
-let private writeUint16Le (arr : byte array) (offset : int) (value : uint16) : unit =
-    arr.[offset] <- byte (value &&& 0xFFus)
-    arr.[offset + 1] <- byte (value >>> 8 &&& 0xFFus)
-
-
-let private writeUint32Le (arr : byte array) (offset : int) (value : uint32) : unit =
-    arr.[offset] <- byte (value &&& 0xFFu)
-    arr.[offset + 1] <- byte (value >>> 8 &&& 0xFFu)
-    arr.[offset + 2] <- byte (value >>> 16 &&& 0xFFu)
-    arr.[offset + 3] <- byte (value >>> 24 &&& 0xFFu)
-
-
-let private readUint16Le (arr : byte array) (offset : int) : uint16 =
-    uint16 arr.[offset] ||| (uint16 arr.[offset + 1] <<< 8)
-
-
-let private readUint32Le (arr : byte array) (offset : int) : uint32 =
-    uint32 arr.[offset] ||| (uint32 arr.[offset + 1] <<< 8) |||
-    (uint32 arr.[offset + 2] <<< 16) ||| (uint32 arr.[offset + 3] <<< 24)
 
 
 ///
