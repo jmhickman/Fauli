@@ -935,15 +935,11 @@ let authenticateWithPassword (kdcHost : string) (username : string) (password : 
 /// authenticators and caused the SMB acceptor to return KRB-ERROR / logon failure.
 /// 
 module private BerEncode =
-    // Deferred wire-visible fix (owner ruling): berLen truncates lengths >= 65536 to
-    // the low 16 bits (no 0x83 form), unlike Wire.derLength's minimal long form;
-    // divergence bites only at content >= 64KB. Not merged, not fixed — same posture
-    // as the ccache v4 double-enctype deferral; see refactor-plan §9 Stage 4 deferred list.
-    let berLen (len : int) : byte array =
-        match len with
-        | n when n < 128 -> [| byte n |]
-        | n when n < 256 -> [| 0x81uy; byte n |]
-        | n -> [| 0x82uy; byte ((n >>> 8) &&& 0xFF); byte (n &&& 0xFF) |]
+    // Fixed (owner ruling 2026-12-21, prioritized hotfix): the local berLen
+    // truncated lengths >= 65536 to the low 16 bits (no 0x83 form — declaring
+    // 0 bytes at exactly 64KB); every call site now uses Wire.derLength's
+    // minimal long form. Byte-identical below 65536; vectors pinned in
+    // BerEncodeLengthVectorsTests.
     let stripLeadingZeroes (raw : byte array) : byte array =
         let rec strip idx =
             match idx < raw.Length - 1 && raw.[idx] = 0uy with
@@ -957,7 +953,7 @@ module private BerEncode =
         |> List.toArray
         |> concatMany
     let encodeTagged (tag : byte array) (content : byte array) : byte array =
-        concatMany [| tag; berLen content.Length; content |]
+        concatMany [| tag; derLength content.Length; content |]
     let encodeInteger (n : int) : byte array =
         let content =
             BitConverter.GetBytes(int32 n)

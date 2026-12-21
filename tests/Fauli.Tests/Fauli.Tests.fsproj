@@ -27,6 +27,7 @@
     <Compile Include="GoldenVectorsSmbPreauth.fs" />
     <Compile Include="GoldenVectorsCcacheKirbi.fs" />
     <Compile Include="WireLengthPolicyTests.fs" />
+    <Compile Include="BerEncodeLengthVectorsTests.fs" />
   </ItemGroup>
 
   <ItemGroup>

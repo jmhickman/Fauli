@@ -12,12 +12,14 @@
 ///     (Ntlm/Encoding, Kerberos/Encryption) produce identical bytes; the
 ///     explicit-shift implementation is kept so results never depend on
 ///     target endianness.
-/// Deliberately NOT merged (behavioral divergence reported for ruling):
-///   * Auth.BerEncode.berLen — truncates lengths >= 65536 to the low 16
-///     bits (no 0x83 form), unlike derLength.
+/// Fixed after ruling (was a reported divergence):
+///   * Auth.BerEncode.berLen truncated lengths >= 65536 to the low 16 bits
+///     (no 0x83 form); replaced by derLength in the prioritized hotfix, all
+///     call sites migrated, vectors pinned in BerEncodeLengthVectorsTests.
+/// Merged as one policy-parameterized mechanism (plan §3.4 rev 4):
 ///   * The three length DECODERS (Parsing.parseLength, Ldap.decodeLengthAt,
-///     TicketIngestion.decodeDefiniteLength) — they disagree on indefinite
-///     length 0x80, long-form octet counts >4, and truncated length bytes.
+///     TicketIngestion.decodeDefiniteLength) — see decodeLength and the
+///     named lenientBer / strictDer policies below.
 module internal Fauli.Wire
 
 open System
