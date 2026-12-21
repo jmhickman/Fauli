@@ -11,6 +11,7 @@
 
   <ItemGroup>
     <Compile Include="KerberosInternalsTests.fs" />
+    <Compile Include="AsReqWirePins.fs" />
     <Compile Include="KerberosPureTests.fs" />
     <Compile Include="NtlmTests.fs" />
     <Compile Include="TicketIngestionTests.fs" />
