@@ -7,6 +7,7 @@ open System.Text
 
 open Fauli.Kerberos.Encryption
 open Fauli.Ntlm.Encoding
+open Fauli.Wire
 
 
 ///
@@ -22,30 +23,6 @@ type NtlmV2Response =
 /// MsvAvFlags = 0x00000002: authentication MIC is present ([MS-NLMP] §2.2.2.1).
 let private micPresentFlag : AvPair =
     { avId = AvId.MsvAvFlags; value = BitConverter.GetBytes 0x00000002u }
-
-
-///
-/// Concatenate two byte arrays.
-let private concat2 (a : byte array) (b : byte array) : byte array =
-    let result = Array.zeroCreate<byte> (a.Length + b.Length)
-    Array.Copy(a, 0, result, 0, a.Length)
-    Array.Copy(b, 0, result, a.Length, b.Length)
-    result
-
-
-///
-/// Concatenate multiple byte arrays.
-let private concatMany (arrays : byte array array) : byte array =
-    let totalLen = Array.sumBy Array.length arrays
-    let result = Array.zeroCreate<byte> totalLen
-    
-    let rec copyLoop idx offset =
-        if idx < arrays.Length then
-            Array.Copy(arrays.[idx], 0, result, offset, arrays.[idx].Length)
-            copyLoop (idx + 1) (offset + arrays.[idx].Length)
-    copyLoop 0 0
-    
-    result
 
 
 ///
