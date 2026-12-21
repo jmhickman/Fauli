@@ -361,11 +361,22 @@ let private encryptionCapabilitiesContext = 0x0002us
 
 
 ///
-/// First listed cipher when the context has a non-zero CipherCount.
-let private firstCipherAt (response : byte array) (dataStart : int) : uint16 option =
-    match int (BitConverter.ToUInt16(response, dataStart)) >= 1 with
-    | true -> Some (BitConverter.ToUInt16(response, dataStart + 2))
-    | false -> None
+/// Cipher chosen from an ENCRYPTION_CAPABILITIES context list: AES-128-GCM
+/// when the server advertises it (SMB 3.1.1 negotiates ciphers through
+/// negotiate contexts and Windows servers list GCM — overseer ruling
+/// 2026-12-21), otherwise the first listed cipher.
+let internal firstCipherAt (response : byte array) (dataStart : int) : uint16 option =
+    let count = int (BitConverter.ToUInt16(response, dataStart))
+    let ids =
+        [ for i in 0 .. count - 1 ->
+            if dataStart + 4 + i * 2 <= response.Length
+            then BitConverter.ToUInt16(response, dataStart + 2 + i * 2)
+            else 0us ]
+        |> List.filter (fun c -> c <> 0us)
+    match ids with
+    | [] -> None
+    | _ when List.contains cipherAes128Gcm ids -> Some cipherAes128Gcm
+    | _ -> Some (List.head ids)
 
 
 ///

@@ -20,6 +20,7 @@
     <Compile Include="TicketIngestionTests.fs" />
     <Compile Include="CcacheInteropLab.fs" />
     <Compile Include="SmbSigningTests.fs" />
+    <Compile Include="SmbTransformGcmTests.fs" />
     <Compile Include="ServiceDiscoveryTests.fs" />
     <Compile Include="LdapWireTests.fs" />
     <Compile Include="LdapTlsTests.fs" />

@@ -175,13 +175,19 @@ let private le64 (v : uint64) : byte array = BitConverter.GetBytes(v)
 ///
 /// Build the 52-byte SMB2 TRANSFORM_HEADER with a zeroed Signature field.
 /// Layout: ProtocolId(4) Signature(16) Nonce(16) OriginalMessageSize(4)
-///         Reserved(2) FlagsOrAlg(2) SessionId(8) = 52 bytes.
-/// 
+///         Flags(2)=encrypted EncryptionAlgorithm(2) SessionId(8) = 52 bytes.
+/// MS-SMB2 2.2.41 (SMB 3.1.1 unified header): Flags at 40 MUST be 1; the
+/// EncryptionAlgorithm at 42 carries the negotiated CipherId (1=CCM-128,
+/// 2=GCM-128, 3=CCM-256, 4=GCM-256). Writing 1 unconditionally made a GCM
+/// session look like CCM to Windows servers, which then RST on decrypt
+/// (lab finding, overseer ruling 2026-12-21).
+///
 let private buildTransformHeaderSkeleton (nonce16 : byte array) (plainLen : int) (flagsOrAlg : uint16) (sessionId : uint64) : byte array =
     let h = Array.zeroCreate<byte> 52
     Array.Copy(Fauli.Constants.smbTransformHeaderMagic, 0, h, 0, 4)  // 0xFD + "SMB"
     Array.Copy(nonce16, 0, h, 20, 16)
     Array.Copy(le32 (uint32 plainLen), 0, h, 36, 4)
+    Array.Copy(le16 transformFlagEncrypted, 0, h, 40, 2)
     Array.Copy(le16 flagsOrAlg, 0, h, 42, 2)
     Array.Copy(le64 sessionId, 0, h, 44, 8)
     
@@ -204,10 +210,10 @@ let encryptSmbMessage (encryption : SmbEncryption) (sessionId : uint64) (plainSm
     let nonce = RandomNumberGenerator.GetBytes(nLen)
     let nonce16 = Array.zeroCreate<byte> 16
     Array.Copy(nonce, 0, nonce16, 0, nLen)
-    let flagsOrAlg =
-        match encryption.Cipher with
-        | Aes128Ccm -> cipherAes128Ccm
-        | _ -> transformFlagEncrypted
+    // EncryptionAlgorithm field (TRANSFORM_HEADER offset 42) carries the
+    // negotiated CipherId: 1 for AES-128-CCM, 2 for AES-128-GCM (MS-SMB2
+    // 2.2.41); GCM frames use a 12-byte nonce with AesGcm.
+    let flagsOrAlg = cipherIdOf encryption.Cipher
     let header = buildTransformHeaderSkeleton nonce16 plainSmb2.Length flagsOrAlg sessionId
     let aad = transformAad header
     let ciphertext = Array.zeroCreate<byte> plainSmb2.Length

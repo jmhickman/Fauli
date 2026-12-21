@@ -1,0 +1,76 @@
+module Fauli.Tests.SmbTransformGcmTests
+
+// SMB 3.1.1 TRANSFORM_HEADER framing (MS-SMB2 2.2.41), overseer ruling
+// 2026-12-21 after the AD lab RST: the EncryptionAlgorithm field at offset
+// 42 must carry the negotiated CipherId (not a constant 1), the Flags field
+// at offset 40 must be 1, and AES-128-GCM frames use a 12-byte nonce.
+
+open Xunit
+
+open Fauli.Domain
+open Fauli.Smb.Signing
+open Fauli.Smb.Encryption
+open Fauli.Smb.Handler
+
+let private encryptionFor (cipher : SmbCipher) : SmbEncryption =
+    match
+        tryBuildEncryption
+            SMB311
+            (Array.init 32 (fun i -> byte (i + 1)))
+            (cipherIdOf cipher)
+            (Some (Array.zeroCreate 64))
+            true
+    with
+    | Ok (Some e) -> e
+    | Ok None -> failwith "encryption requested but None built"
+    | Error e -> failwithf "tryBuildEncryption failed: {e}"
+
+// SMB3 cipher keys are directional (SMBC2SCipherKey / SMBS2CCipherKey); the
+// peer holds the mirrored pair, so a round-trip must decrypt as the peer.
+let private peerOf (enc : SmbEncryption) : SmbEncryption =
+    { Cipher = enc.Cipher
+      EncryptionKey = enc.DecryptionKey
+      DecryptionKey = enc.EncryptionKey }
+
+[<Fact>]
+let ``GCM transform header carries Flags=1 EncryptionAlgorithm=2 and a 12-byte nonce`` () =
+    let enc = encryptionFor Aes128Gcm
+    let msg = Array.init 64 byte
+    let pkt = encryptSmbMessage enc 0x1122334455667788UL msg
+
+    Assert.Equal(0xFDuy, pkt.[0])
+    Assert.Equal<byte>([| 0x01uy; 0x00uy |], pkt.[40 .. 41]) // Flags: encrypted
+    Assert.Equal<byte>([| 0x02uy; 0x00uy |], pkt.[42 .. 43]) // AES-128-GCM
+    // Nonce field is 16 bytes; GCM fills exactly the first 12, rest zero.
+    Assert.Equal<byte>([| 0uy; 0uy; 0uy; 0uy |], pkt.[32 .. 35])
+    Assert.Equal(0x1122334455667788UL, System.BitConverter.ToUInt64(pkt, 44))
+    Assert.Equal(64, System.BitConverter.ToUInt32(pkt, 36) |> int) // OriginalMessageSize
+
+    match decryptSmbMessage (peerOf enc) pkt with
+    | Ok plain -> Assert.Equal<byte>(msg, plain)
+    | Error e -> Assert.Fail($"GCM round-trip failed: {e}")
+
+[<Fact>]
+let ``CCM transform header keeps EncryptionAlgorithm=1 with an 11-byte nonce`` () =
+    let enc = encryptionFor Aes128Ccm
+    let msg = Array.init 80 byte
+    let pkt = encryptSmbMessage enc 0xAAUL msg
+
+    Assert.Equal<byte>([| 0x01uy; 0x00uy |], pkt.[40 .. 41]) // Flags: encrypted
+    Assert.Equal<byte>([| 0x01uy; 0x00uy |], pkt.[42 .. 43]) // AES-128-CCM
+    Assert.Equal<byte>([| 0uy; 0uy; 0uy |], pkt.[33 .. 35]) // CCM nonce is 11 bytes
+    match decryptSmbMessage (peerOf enc) pkt with
+    | Ok plain -> Assert.Equal<byte>(msg, plain)
+    | Error e -> Assert.Fail($"CCM round-trip failed: {e}")
+
+[<Fact>]
+let ``cipher selection prefers AES-128-GCM when the server lists it`` () =
+    let le16 (v : uint16) = System.BitConverter.GetBytes v
+    let ctxData = Array.concat [ le16 2us; le16 cipherAes128Ccm; le16 cipherAes128Gcm ]
+    Assert.Equal(Some cipherAes128Gcm, firstCipherAt ctxData 0)
+
+    let onlyCcm = Array.concat [ le16 1us; le16 cipherAes128Ccm ]
+    Assert.Equal(Some cipherAes128Ccm, firstCipherAt onlyCcm 0)
+
+    let empty = le16 0us
+    Assert.Equal(None, firstCipherAt empty 0)
