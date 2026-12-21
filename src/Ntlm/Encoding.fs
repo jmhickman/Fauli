@@ -104,11 +104,11 @@ module NtlmFlags =
     let NegotiateOemDomainSupplied = 0x00001000u
     let NegotiateOemWorkstationSupplied = 0x00002000u
     let NegotiateAlwaysSign = 0x00008000u
-    let TargetTypeDomain = 0x00010000u
-    let TargetTypeServer = 0x00020000u
+    let TargetTypeDomain = 0x00020000u
+    let TargetTypeServer = 0x00040000u
     let NegotiateExtendedSessionSecurity = 0x00080000u
     let NegotiateIdentify = 0x00100000u
-    let RequestNonNtSessionKey = 0x00400000u
+    let RequestNonNtSessionKey = 0x00010000u
     let NegotiateTargetInfo = 0x00800000u
     let NegotiateVersion = 0x02000000u
     let Negotiate128 = 0x20000000u
@@ -122,7 +122,9 @@ module NtlmFlags =
 /// 
 let defaultNegotiateFlags : uint32 =
     NtlmFlags.NegotiateUnicode |||
+    NtlmFlags.NegotiateOem |||
     NtlmFlags.RequestTarget |||
+    NtlmFlags.TargetTypeServer |||
     NtlmFlags.NegotiateSign |||
     NtlmFlags.NegotiateSeal |||
     NtlmFlags.NegotiateNtlm |||

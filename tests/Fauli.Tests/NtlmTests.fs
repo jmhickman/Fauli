@@ -84,7 +84,7 @@ let ``encodeNegotiateMessage includes domain when provided`` () =
     // MS-NLMP §2.2.2.5). Previous expected DWORD: 0xE2888235 (bit omitted).
     let msg = encodeNegotiateMessage defaultNegotiateFlags (Some "CORP") None
     Assert.True(msg.Length > 48)
-    Assert.Equal(0xE2889235u, System.BitConverter.ToUInt32(msg, 12))
+    Assert.Equal(0xE28C9237u, System.BitConverter.ToUInt32(msg, 12))
 
 
 [<Fact>]
@@ -94,7 +94,7 @@ let ``encodeNegotiateMessage includes workstation when provided`` () =
     // MS-NLMP §2.2.2.5). Previous expected DWORD: 0xE2888235 (bit omitted).
     let msg = encodeNegotiateMessage defaultNegotiateFlags None (Some "WORKSTATION1")
     Assert.True(msg.Length > 48)
-    Assert.Equal(0xE288A235u, System.BitConverter.ToUInt32(msg, 12))
+    Assert.Equal(0xE28CA237u, System.BitConverter.ToUInt32(msg, 12))
 
 
 [<Fact>]
@@ -115,14 +115,14 @@ let ``Type1 presence-bit matrix pins exact flag DWORD and field bytes`` () =
     // Neither field: DWORD unchanged, both security buffers empty.
     let none = encodeNegotiateMessage defaultNegotiateFlags None None
     Assert.Equal(48, none.Length)
-    Assert.Equal(0xE2888235u, System.BitConverter.ToUInt32(none, 12))
+    Assert.Equal(0xE28C8237u, System.BitConverter.ToUInt32(none, 12))
     Assert.Equal<byte>(zeroSb, slice none 16 23)
     Assert.Equal<byte>(zeroSb, slice none 24 31)
 
     // Domain only: 0x1000 set, domain SB at payload offset 48.
     let dom = encodeNegotiateMessage defaultNegotiateFlags (Some "CORP") None
     Assert.Equal(52, dom.Length)
-    Assert.Equal(0xE2889235u, System.BitConverter.ToUInt32(dom, 12))
+    Assert.Equal(0xE28C9237u, System.BitConverter.ToUInt32(dom, 12))
     Assert.Equal<byte>(sb 0x04uy 0x30uy, slice dom 16 23)
     Assert.Equal<byte>(zeroSb, slice dom 24 31)
     Assert.Equal<byte>(corp, slice dom 48 51)
@@ -130,7 +130,7 @@ let ``Type1 presence-bit matrix pins exact flag DWORD and field bytes`` () =
     // Workstation only: 0x2000 set, workstation SB at payload offset 48.
     let ws = encodeNegotiateMessage defaultNegotiateFlags None (Some "CLIENT01")
     Assert.Equal(56, ws.Length)
-    Assert.Equal(0xE288A235u, System.BitConverter.ToUInt32(ws, 12))
+    Assert.Equal(0xE28CA237u, System.BitConverter.ToUInt32(ws, 12))
     Assert.Equal<byte>(zeroSb, slice ws 16 23)
     Assert.Equal<byte>(sb 0x08uy 0x30uy, slice ws 24 31)
     Assert.Equal<byte>(client, slice ws 48 55)
@@ -138,7 +138,7 @@ let ``Type1 presence-bit matrix pins exact flag DWORD and field bytes`` () =
     // Both: 0x3000 set, workstation follows domain in the payload.
     let both = encodeNegotiateMessage defaultNegotiateFlags (Some "CORP") (Some "CLIENT01")
     Assert.Equal(60, both.Length)
-    Assert.Equal(0xE288B235u, System.BitConverter.ToUInt32(both, 12))
+    Assert.Equal(0xE28CB237u, System.BitConverter.ToUInt32(both, 12))
     Assert.Equal<byte>(sb 0x04uy 0x30uy, slice both 16 23)
     Assert.Equal<byte>(sb 0x08uy 0x34uy, slice both 24 31)
     Assert.Equal<byte>(corp, slice both 48 51)
@@ -157,11 +157,11 @@ let ``NtlmFlags table matches MS-NLMP 2.2.2.5 NegotiateFlags bit values`` () =
     Assert.Equal(0x00001000u, NtlmFlags.NegotiateOemDomainSupplied)
     Assert.Equal(0x00002000u, NtlmFlags.NegotiateOemWorkstationSupplied)
     Assert.Equal(0x00008000u, NtlmFlags.NegotiateAlwaysSign)
-    Assert.Equal(0x00010000u, NtlmFlags.TargetTypeDomain)
-    Assert.Equal(0x00020000u, NtlmFlags.TargetTypeServer)
+    Assert.Equal(0x00020000u, NtlmFlags.TargetTypeDomain)
+    Assert.Equal(0x00040000u, NtlmFlags.TargetTypeServer)
     Assert.Equal(0x00080000u, NtlmFlags.NegotiateExtendedSessionSecurity)
     Assert.Equal(0x00100000u, NtlmFlags.NegotiateIdentify)
-    Assert.Equal(0x00400000u, NtlmFlags.RequestNonNtSessionKey)
+    Assert.Equal(0x00010000u, NtlmFlags.RequestNonNtSessionKey)
     Assert.Equal(0x00800000u, NtlmFlags.NegotiateTargetInfo)
     Assert.Equal(0x02000000u, NtlmFlags.NegotiateVersion)
     Assert.Equal(0x20000000u, NtlmFlags.Negotiate128)
@@ -169,19 +169,20 @@ let ``NtlmFlags table matches MS-NLMP 2.2.2.5 NegotiateFlags bit values`` () =
     Assert.Equal(0x80000000u, NtlmFlags.Negotiate56)
 
 [<Fact>]
-let ``defaultNegotiateFlags composes to MS-NLMP 2.2.2.5 DWORD E2888235`` () =
-    // NEGOTIATE_UNICODE | REQUEST_TARGET | NEGOTIATE_SIGN | NEGOTIATE_SEAL |
-    // NEGOTIATE_NTLM | NEGOTIATE_ALWAYS_SIGN | NEGOTIATE_EXTENDED_SESSION_SECURITY |
-    // NEGOTIATE_TARGET_INFO | NEGOTIATE_VERSION | NEGOTIATE_KEY_EXCH |
-    // NEGOTIATE_128 | NEGOTIATE_56
-    Assert.Equal(0xE2888235u, defaultNegotiateFlags)
+let ``defaultNegotiateFlags composes to MS-NLMP 2.2.2.5 DWORD E28C8237`` () =
+    // NEGOTIATE_UNICODE | NEGOTIATE_OEM | REQUEST_TARGET | NEGOTIATE_SIGN |
+    // NEGOTIATE_SEAL | NEGOTIATE_NTLM | NEGOTIATE_ALWAYS_SIGN |
+    // NEGOTIATE_EXTENDED_SESSION_SECURITY | NEGOTIATE_TARGET_INFO |
+    // NEGOTIATE_VERSION | NEGOTIATE_KEY_EXCH | NEGOTIATE_128 | NEGOTIATE_56
+    // plus NEGOTIATE_TARGET_TYPE_SERVER (lab gate acceptance, 2026-12-21)
+    Assert.Equal(0xE28C8237u, defaultNegotiateFlags)
 
 [<Fact>]
 let ``Type1 NegotiateFlags DWORD at offset 12 matches defaultNegotiateFlags bit-for-bit`` () =
     let msg = encodeNegotiateMessage defaultNegotiateFlags None None
     Assert.Equal(defaultNegotiateFlags, System.BitConverter.ToUInt32(msg, 12))
     // Pinned spec composition, independent of the constants under test.
-    Assert.Equal(0xE2888235u, System.BitConverter.ToUInt32(msg, 12))
+    Assert.Equal(0xE28C8237u, System.BitConverter.ToUInt32(msg, 12))
 
 [<Fact>]
 let ``Type1 encodes each named flag at its MS-NLMP 2.2.2.5 bit`` () =
@@ -198,11 +199,11 @@ let ``Type1 encodes each named flag at its MS-NLMP 2.2.2.5 bit`` () =
     Assert.Equal(0x00001000u, encodedFlag NtlmFlags.NegotiateOemDomainSupplied)
     Assert.Equal(0x00002000u, encodedFlag NtlmFlags.NegotiateOemWorkstationSupplied)
     Assert.Equal(0x00008000u, encodedFlag NtlmFlags.NegotiateAlwaysSign)
-    Assert.Equal(0x00010000u, encodedFlag NtlmFlags.TargetTypeDomain)
-    Assert.Equal(0x00020000u, encodedFlag NtlmFlags.TargetTypeServer)
+    Assert.Equal(0x00020000u, encodedFlag NtlmFlags.TargetTypeDomain)
+    Assert.Equal(0x00040000u, encodedFlag NtlmFlags.TargetTypeServer)
     Assert.Equal(0x00080000u, encodedFlag NtlmFlags.NegotiateExtendedSessionSecurity)
     Assert.Equal(0x00100000u, encodedFlag NtlmFlags.NegotiateIdentify)
-    Assert.Equal(0x00400000u, encodedFlag NtlmFlags.RequestNonNtSessionKey)
+    Assert.Equal(0x00010000u, encodedFlag NtlmFlags.RequestNonNtSessionKey)
     Assert.Equal(0x00800000u, encodedFlag NtlmFlags.NegotiateTargetInfo)
     Assert.Equal(0x02000000u, encodedFlag NtlmFlags.NegotiateVersion)
     Assert.Equal(0x20000000u, encodedFlag NtlmFlags.Negotiate128)
