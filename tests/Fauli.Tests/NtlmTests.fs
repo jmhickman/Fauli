@@ -79,13 +79,70 @@ let ``encodeNegotiateMessage has type 1`` () =
 
 [<Fact>]
 let ``encodeNegotiateMessage includes domain when provided`` () =
+    // Expected-bytes update: presence bit NEGOTIATE_OEM_DOMAIN_SUPPLIED is now
+    // set by the encoder (owner-authorized wire-visible change, 2026-12-21;
+    // MS-NLMP §2.2.2.5). Previous expected DWORD: 0xE2888235 (bit omitted).
     let msg = encodeNegotiateMessage defaultNegotiateFlags (Some "CORP") None
     Assert.True(msg.Length > 48)
+    Assert.Equal(0xE2889235u, System.BitConverter.ToUInt32(msg, 12))
+
 
 [<Fact>]
 let ``encodeNegotiateMessage includes workstation when provided`` () =
+    // Expected-bytes update: presence bit NEGOTIATE_WORKSTATION_SUPPLIED is now
+    // set by the encoder (owner-authorized wire-visible change, 2026-12-21;
+    // MS-NLMP §2.2.2.5). Previous expected DWORD: 0xE2888235 (bit omitted).
     let msg = encodeNegotiateMessage defaultNegotiateFlags None (Some "WORKSTATION1")
     Assert.True(msg.Length > 48)
+    Assert.Equal(0xE288A235u, System.BitConverter.ToUInt32(msg, 12))
+
+
+[<Fact>]
+let ``Type1 presence-bit matrix pins exact flag DWORD and field bytes`` () =
+    // domain-present x workstation-present cross, MS-NLMP §2.2.2.5 presence
+    // bits (owner-authorized, 2026-12-21). OEM bytes for these ASCII-only
+    // fields are their ASCII encodings.
+    let corp = [| 0x43uy; 0x4Fuy; 0x52uy; 0x50uy |] // "CORP"
+    let client = [| 0x43uy; 0x4Cuy; 0x49uy; 0x45uy; 0x4Euy; 0x54uy; 0x30uy; 0x31uy |] // "CLIENT01"
+    let zeroSb = [| 0x00uy; 0x00uy; 0x00uy; 0x00uy; 0x30uy; 0x00uy; 0x00uy; 0x00uy |] // len 0, offset 48
+
+    // Security buffers carry the length twice (Len + Reserved), MS-NLMP layout.
+    let sb (len : byte) (offset : byte) =
+        [| len; 0x00uy; len; 0x00uy; offset; 0x00uy; 0x00uy; 0x00uy |]
+
+    let slice (msg : byte array) (a : int) (b : int) = msg.[a .. b]
+
+    // Neither field: DWORD unchanged, both security buffers empty.
+    let none = encodeNegotiateMessage defaultNegotiateFlags None None
+    Assert.Equal(48, none.Length)
+    Assert.Equal(0xE2888235u, System.BitConverter.ToUInt32(none, 12))
+    Assert.Equal<byte>(zeroSb, slice none 16 23)
+    Assert.Equal<byte>(zeroSb, slice none 24 31)
+
+    // Domain only: 0x1000 set, domain SB at payload offset 48.
+    let dom = encodeNegotiateMessage defaultNegotiateFlags (Some "CORP") None
+    Assert.Equal(52, dom.Length)
+    Assert.Equal(0xE2889235u, System.BitConverter.ToUInt32(dom, 12))
+    Assert.Equal<byte>(sb 0x04uy 0x30uy, slice dom 16 23)
+    Assert.Equal<byte>(zeroSb, slice dom 24 31)
+    Assert.Equal<byte>(corp, slice dom 48 51)
+
+    // Workstation only: 0x2000 set, workstation SB at payload offset 48.
+    let ws = encodeNegotiateMessage defaultNegotiateFlags None (Some "CLIENT01")
+    Assert.Equal(56, ws.Length)
+    Assert.Equal(0xE288A235u, System.BitConverter.ToUInt32(ws, 12))
+    Assert.Equal<byte>(zeroSb, slice ws 16 23)
+    Assert.Equal<byte>(sb 0x08uy 0x30uy, slice ws 24 31)
+    Assert.Equal<byte>(client, slice ws 48 55)
+
+    // Both: 0x3000 set, workstation follows domain in the payload.
+    let both = encodeNegotiateMessage defaultNegotiateFlags (Some "CORP") (Some "CLIENT01")
+    Assert.Equal(60, both.Length)
+    Assert.Equal(0xE288B235u, System.BitConverter.ToUInt32(both, 12))
+    Assert.Equal<byte>(sb 0x04uy 0x30uy, slice both 16 23)
+    Assert.Equal<byte>(sb 0x08uy 0x34uy, slice both 24 31)
+    Assert.Equal<byte>(corp, slice both 48 51)
+    Assert.Equal<byte>(client, slice both 52 59)
 
 [<Fact>]
 let ``NtlmFlags table matches MS-NLMP 2.2.2.5 NegotiateFlags bit values`` () =
