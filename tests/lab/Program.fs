@@ -351,7 +351,7 @@ let internal gateAdminControl (sess : SmbSession) : unit =
                         | Ok { connection = AuthSmb s3 } ->
                             try
                                 let st2, tid2, _ =
-                                    treeConnectEx s3 (s3.NextMessageId + 1UL) hostStr "ADMIN$" 2 None
+                                    treeConnectEx s3 s3.NextMessageId hostStr "ADMIN$" 2 None
                                 sprintf "0x%08X treeId=%u" st2 tid2
                             with e -> sprintf "RST (%s)" e.Message
                         | Error er -> sprintf "%A" er
@@ -375,7 +375,7 @@ let internal gateAdminControl (sess : SmbSession) : unit =
                 printfn "     encKey=%s" (hex enc.EncryptionKey 16)
                 printfn "     decKey=%s)" (hex enc.DecryptionKey 16)
                 try
-                    let status, treeId, _ = treeConnectEx s (s.NextMessageId + 1UL) dcHost "ADMIN$" 2 None
+                    let status, treeId, _ = treeConnectEx s s.NextMessageId dcHost "ADMIN$" 2 None
                     gate gateName "STATUS_SUCCESS on some variant"
                         (sprintf "plain: %s; encrypted/fresh-session/msgid+1 -> 0x%08X treeId=%u" plainLog status treeId) (status = 0u)
                 with e ->
@@ -396,7 +396,7 @@ let internal gateAdminControl (sess : SmbSession) : unit =
                                       EncryptionKey = kEnc
                                       DecryptionKey = kDec }
                                 try
-                                    let st, tid, _ = treeConnectEx s2 (s2.NextMessageId + 1UL) dcHost "ADMIN$" 2 (Some ccm)
+                                    let st, tid, _ = treeConnectEx s2 s2.NextMessageId dcHost "ADMIN$" 2 (Some ccm)
                                     sprintf "ccm-probe -> 0x%08X treeId=%u" st tid
                                 with e2 ->
                                     sprintf "ccm-probe: exception %s" e2.Message
@@ -446,7 +446,7 @@ let internal gateShareRead (discovered : string array) (sess : SmbSession) =
                                 | Ok { connection = AuthSmb s3 } ->
                                     try
                                         let st2, tid2, _ =
-                                            treeConnectEx s3 (s3.NextMessageId + 1UL) hostStr share 2 None
+                                            treeConnectEx s3 s3.NextMessageId hostStr share 2 None
                                         sprintf "gcm:0x%08X treeId=%u" st2 tid2
                                     with e -> sprintf "gcm:RST"
                                 | Error er -> sprintf "gcm:%A" er
@@ -457,7 +457,7 @@ let internal gateShareRead (discovered : string array) (sess : SmbSession) =
                                 match authenticate (mkRequestEnc ConnectionType.SMB "ad-test-low") with
                                 | Ok { connection = AuthSmb s2 } ->
                                     match deriveEncryptionKeys SMB311 s2.SessionKey Aes128Ccm s2.PreauthHash with
-                                    | Ok (kEnc, _) ->
+                                    | Ok (kEnc, kDec) ->
                                         printfn "     (ccm keys: sessKey=%s preauth=%s encKey=%s)"
                                             (hex s2.SessionKey 32)
                                             (match s2.PreauthHash with Some h -> hex h 64 | None -> "none")
@@ -465,10 +465,10 @@ let internal gateShareRead (discovered : string array) (sess : SmbSession) =
                                         let cc =
                                             { Cipher = Aes128Ccm
                                               EncryptionKey = kEnc
-                                              DecryptionKey = kEnc }
+                                              DecryptionKey = kDec }
                                         try
                                             let st3, tid3, _ =
-                                                treeConnectEx s2 (s2.NextMessageId + 1UL) hostStr share 2 (Some cc)
+                                                treeConnectEx s2 s2.NextMessageId hostStr share 2 (Some cc)
                                             sprintf "ccm:0x%08X treeId=%u" st3 tid3
                                         with e -> sprintf "ccm:RST"
                                     | Error er -> sprintf "ccm:derive %A" er
@@ -723,30 +723,30 @@ let internal replayProbes (user : string) : unit =
     match authenticate (mkRequestEnc ConnectionType.SMB user) with
     | Ok { connection = AuthSmb s } ->
         printfn "    (REPLAY P-B double-send: %s)"
-            (sendRecv s [ frameFor s (s.NextMessageId + 1UL) true
-                          frameFor s (s.NextMessageId + 2UL) true ])
+            (sendRecv s [ frameFor s s.NextMessageId true
+                          frameFor s (s.NextMessageId + 1UL) true ])
     | _ -> printfn "    (REPLAY P-B: no session)"
     match authenticate (mkRequestEnc ConnectionType.SMB user) with
     | Ok { connection = AuthSmb s } ->
         printfn "    (REPLAY P-C unsigned-inner: %s)"
-            (sendRecv s [ frameFor s (s.NextMessageId + 1UL) false ])
+            (sendRecv s [ frameFor s s.NextMessageId false ])
     | _ -> printfn "    (REPLAY P-C: no session)"
     match authenticate (mkRequestEnc ConnectionType.SMB user) with
     | Ok { connection = AuthSmb s } ->
         // P-D: plaintext signed first (proves the session works), then the
         // transform, then another plaintext signed — does anything survive?
-        let plain = frameFor s (s.NextMessageId + 1UL) true
+        let plain = frameFor s s.NextMessageId true
         let signedPlain =
             let path = Encoding.Unicode.GetBytes(sprintf "\\\\%s\\it" dcHost)
             let body =
                 Array.concat [| le16 9us; le16 0us; le16 72us; le16 (uint16 path.Length); path |]
-            let unsigned = Array.append (buildSmb2Header 3us (s.NextMessageId + 1UL) s.SessionId 0u 1us) body
+            let unsigned = Array.append (buildSmb2Header 3us s.NextMessageId s.SessionId 0u 1us) body
             match s.SigningKey with
             | Some sk -> signMessage (toSigningDialect s.Dialect) s.SessionKey (Some sk) unsigned
             | None -> unsigned
         ignore plain
         let r1 = sendRecv s [ signedPlain ]
-        let tf = frameFor s (s.NextMessageId + 2UL) true
+        let tf = frameFor s (s.NextMessageId + 1UL) true
         let r2 =
             try
                 let w = wrapNetbiosMessage tf
@@ -761,7 +761,7 @@ let internal replayProbes (user : string) : unit =
                     let path = Encoding.Unicode.GetBytes(sprintf "\\\\%s\\it" dcHost)
                     let body =
                         Array.concat [| le16 9us; le16 0us; le16 72us; le16 (uint16 path.Length); path |]
-                    let unsigned = Array.append (buildSmb2Header 3us (s.NextMessageId + 3UL) s.SessionId 0u 1us) body
+                    let unsigned = Array.append (buildSmb2Header 3us (s.NextMessageId + 2UL) s.SessionId 0u 1us) body
                     let inner =
                         match s.SigningKey with
                         | Some sk -> signMessage (toSigningDialect s.Dialect) s.SessionKey (Some sk) unsigned
