@@ -44,6 +44,7 @@
     <Compile Include="src/Ntlm/Encoding.fs" />
     <Compile Include="src/Ntlm/Crypto.fs" />
     <Compile Include="src/Ntlm/Auth.fs" />
+    <Compile Include="src/Ntlm/Spnego.fs" />
     <Compile Include="src/Smb/Signing.fs" />
     <Compile Include="src/Smb/Encryption.fs" />
     <Compile Include="src/Smb/Handler.fs" />
