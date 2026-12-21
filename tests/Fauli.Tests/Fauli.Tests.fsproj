@@ -24,6 +24,7 @@
     <Compile Include="GoldenVectorsAesCts.fs" />
     <Compile Include="GoldenVectorsRc4Hmac.fs" />
     <Compile Include="GoldenVectorsNtlmv2.fs" />
+    <Compile Include="GoldenVectorsSmbPreauth.fs" />
   </ItemGroup>
 
   <ItemGroup>
