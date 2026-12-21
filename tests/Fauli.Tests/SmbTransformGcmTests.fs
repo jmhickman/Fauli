@@ -39,7 +39,7 @@ let ``GCM transform header carries Flags=1 EncryptionAlgorithm=2 and a 12-byte n
     let pkt = encryptSmbMessage enc 0x1122334455667788UL msg
 
     Assert.Equal(0xFDuy, pkt.[0])
-    Assert.Equal<byte>([| 0x01uy; 0x00uy |], pkt.[40 .. 41]) // Flags: encrypted
+    Assert.Equal<byte>([| 0uy; 0uy |], pkt.[40 .. 41]) // reserved zeros (impacket-on-the-wire pin)
     Assert.Equal<byte>([| 0x02uy; 0x00uy |], pkt.[42 .. 43]) // AES-128-GCM
     // Nonce field is 16 bytes; GCM fills exactly the first 12, rest zero.
     Assert.Equal<byte>([| 0uy; 0uy; 0uy; 0uy |], pkt.[32 .. 35])
@@ -56,7 +56,7 @@ let ``CCM transform header keeps EncryptionAlgorithm=1 with an 11-byte nonce`` (
     let msg = Array.init 80 byte
     let pkt = encryptSmbMessage enc 0xAAUL msg
 
-    Assert.Equal<byte>([| 0x01uy; 0x00uy |], pkt.[40 .. 41]) // Flags: encrypted
+    Assert.Equal<byte>([| 0uy; 0uy |], pkt.[40 .. 41]) // reserved zeros
     Assert.Equal<byte>([| 0x01uy; 0x00uy |], pkt.[42 .. 43]) // AES-128-CCM
     Assert.Equal<byte>([| 0uy; 0uy; 0uy |], pkt.[33 .. 35]) // CCM nonce is 11 bytes
     match decryptSmbMessage (peerOf enc) pkt with

@@ -84,11 +84,12 @@ let private asciiZ (s : string) : byte array =
     Array.append (Encoding.ASCII.GetBytes s) [| 0uy |]
 
 
-let private sessionKeyMaterial (keyLen : int) (sessionKey : byte array) : byte array =
-    match sessionKey.Length >= keyLen, sessionKey.Length >= 16 with
-    | true, _ -> Array.sub sessionKey 0 keyLen
-    | false, true -> Array.sub sessionKey 0 16
-    | false, false -> sessionKey
+///
+/// KDF base key = the FULL session key (MS-SMB2 2.2.1.1; impacket
+/// reference). Truncating to the cipher key length derived wrong keys
+/// whenever a 32-byte AES-256 session key served an AES-128 cipher
+/// (lab RST finding, 2026-12-21). Short keys are used as-is.
+let private sessionKeyMaterial (sessionKey : byte array) : byte array = sessionKey
 
 
 let private keysOfExpectedLength (keyLen : int) (fail : string) (encKey : byte array) (decKey : byte array) : Result<byte array * byte array, AuthError> =
@@ -127,7 +128,7 @@ let private smb30Keys (ki : byte array) (bits : int) (keyLen : int) : Result<byt
 let deriveEncryptionKeys (dialect : Dialect) (sessionKey : byte array) (cipher : SmbCipher) (preauthHash : byte array option) : Result<byte array * byte array, AuthError> =
     let bits = keyBits cipher
     let keyLen = bits / 8
-    let ki = sessionKeyMaterial keyLen sessionKey
+    let ki = sessionKeyMaterial sessionKey
     match dialect with
     | SMB202 | SMB21 -> UnexpectedError "SMB encryption requires SMB 3.x" |> Error
     | SMB311 -> smb311Keys ki bits keyLen preauthHash
@@ -187,7 +188,10 @@ let private buildTransformHeaderSkeleton (nonce16 : byte array) (plainLen : int)
     Array.Copy(Fauli.Constants.smbTransformHeaderMagic, 0, h, 0, 4)  // 0xFD + "SMB"
     Array.Copy(nonce16, 0, h, 20, 16)
     Array.Copy(le32 (uint32 plainLen), 0, h, 36, 4)
-    Array.Copy(le16 transformFlagEncrypted, 0, h, 40, 2)
+    // Offset 40-41 are reserved ZERO and 42-43 carry the EncryptionAlgorithm
+    // CipherId — byte-verified against a Windows-accepted impacket transform
+    // (FD534D42 ... 00000000 0000 0001 ...; lab, 2026-12-21). Writing
+    // Flags=1 at 40 got our transforms RST by the DC.
     Array.Copy(le16 flagsOrAlg, 0, h, 42, 2)
     Array.Copy(le64 sessionId, 0, h, 44, 8)
     

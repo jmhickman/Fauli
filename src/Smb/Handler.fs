@@ -116,7 +116,12 @@ let internal preauthZero : byte array = Array.zeroCreate<byte> 64
 
 
 ///
-/// Fold one message into the preauth chain.
+/// Fold one message into the preauth chain: hash' = SHA512(hash || message).
+/// NOTE: always call this applied — `foldPreauth hash message`. In pipe form
+/// `hash |> foldPreauth message` silently reverses the arguments
+/// (SHA512(message || hash)), which broke every 3.1.1 signing/encryption
+/// key against Windows until caught from tap bytes on 2026-12-21.
+///
 let internal foldPreauth (hash : byte array) (message : byte array) : byte array =
     preauthUpdate hash message
 
@@ -124,9 +129,7 @@ let internal foldPreauth (hash : byte array) (message : byte array) : byte array
 ///
 /// SMB 3.1.1 negotiate preauth: SHA512(0^64 || negoReq || negoResp).
 let private negotiatePreauthHash (requestRaw : byte array) (response : byte array) : byte array =
-    preauthZero
-    |> foldPreauth requestRaw
-    |> foldPreauth response
+    preauthUpdate (preauthUpdate preauthZero requestRaw) response
 
 
 ///
@@ -726,7 +729,9 @@ let private finalizeKerberosSession (state : SmbNegotiateState) (sessionId : uin
 
 let private smbKerberosSessionSetup (state : SmbNegotiateState) (authParams : KerberosTicketParams) (smb2Request : byte array) : Result<SmbSessionState, AuthError> =
     let (ServiceSessionKey (keyBytes, _)) = authParams.sessionKey
-    let sessionKey = Array.sub keyBytes 0 16
+    // Full session key as KDF base (MS-SMB2 2.2.1.1): AES-256 principals
+    // have 32-byte keys; truncating to 16 here broke cipher-key derivation.
+    let sessionKey = keyBytes
     let preauthAfterReq = preauthAfterSessionSetupRequest state smb2Request
     let response = sendRaw state.stream smb2Request
     let sessionId, status, blobOpt, sessionFlags = parseSessionSetupResponse response
@@ -798,11 +803,11 @@ let private preferSessionId (sessionId3 : uint64) (sessionId1 : uint64) : uint64
 let private ntlmPreauthOpt (state : SmbNegotiateState) (req1 : byte array) (resp1 : byte array) (req3 : byte array) (resp3 : byte array) : byte array option =
     match state.dialect = Fauli.Constants.smbDialect311 with
     | true ->
-        state.preauthHash
-        |> foldPreauth req1
-        |> foldPreauth resp1
-        |> foldPreauth req3
-        |> foldPreauth resp3
+        preauthUpdate
+            (preauthUpdate
+                (preauthUpdate (preauthUpdate state.preauthHash req1) resp1)
+                req3)
+            resp3
         |> Some
     | false -> None
 
