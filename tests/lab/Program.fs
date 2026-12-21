@@ -262,10 +262,19 @@ let internal treeConnectEx (sess : SmbSession) (msgId : uint64) (hostStr : strin
     // mode: 0 = plain, 1 = signed, 2 = encrypted (transform header);
     // encOverride swaps the session cipher for the encrypted variant probes.
     let path = Encoding.Unicode.GetBytes(sprintf "\\\\%s\\%s" hostStr share)
-    let header = buildSmb2Header 3us msgId sess.SessionId 0xFFFFFFFFu 1us
+    // Windows on this DC rejects the MS-SMB2 2.2.9 TreeId=0xFFFFFFFF literal
+    // with ACCESS_DENIED and accepts TreeId=0 (impacket-on-the-wire + A/B
+    // probe against the same session: 0xFFFFFFFF -> denied, 0 -> treeId=1;
+    // creditRequest/procId mutations are innocent, 2026-12-21).
+    let header = buildSmb2Header 3us msgId sess.SessionId 0u 1us
+    // MS-SMB2 2.2.9 TREE_CONNECT: StructureSize(2) Reserved(2)
+    // PathOffset(2) PathLength(2!) — 2-byte length, path starts at the
+    // declared offset. (A 4-byte PathLength here shifted the path by 2 and
+    // the DC answered ACCESS_DENIED to every tree connect; byte-diffed
+    // against a Windows-accepted impacket request, 2026-12-21.)
     let body =
         Array.concat
-            [| le16 9us; le16 0us; le16 72us; le32 (uint32 path.Length); path |]
+            [| le16 9us; le16 0us; le16 72us; le16 (uint16 path.Length); path |]
     let unsigned = Array.append header body
     let encFor = defaultArg encOverride (match sess.Encryption with Some e -> e | None -> { Cipher = Aes128Gcm; EncryptionKey = [||]; DecryptionKey = [||] })
     let wire =
@@ -297,6 +306,9 @@ let internal gateAdminControl (sess : SmbSession) : unit =
     let gateName = "SMB ADMIN$ control connect (administrator)"
     let plainVariants =
         [ ("signed/msgid+0/fqdn", sess.NextMessageId, dcHost, 1)
+          ("signed/msgid+0/ip", sess.NextMessageId + 1UL, "192.168.10.38", 1)
+          ("signed/msgid+0/short", sess.NextMessageId + 2UL, "AD-Server-01", 1)
+          ("signed/msgid+7/fqdn", sess.NextMessageId + 7UL, dcHost, 1)
           ("unsigned/msgid+2/fqdn", sess.NextMessageId + 2UL, dcHost, 0) ]
     let rec tryPlain (i : int) (log : string list) : unit =
         if i >= plainVariants.Length then
@@ -304,11 +316,11 @@ let internal gateAdminControl (sess : SmbSession) : unit =
         else
             let label, msgId, hostStr, mode = plainVariants.[i]
             try
-                let status, treeId, _ = treeConnectEx sess msgId hostStr "ADMIN$" mode None
+                let status, treeId, dump = treeConnectEx sess msgId hostStr "ADMIN$" mode None
                 if status = 0u then
                     gate gateName "STATUS_SUCCESS on some variant" (sprintf "%s -> 0x%08X treeId=%u" label status treeId) true
                 else
-                    tryPlain (i + 1) (sprintf "%s:0x%08X" label status :: log)
+                    tryPlain (i + 1) (sprintf "%s:0x%08X[%s]" label status dump :: log)
             with e ->
                 tryPlain (i + 1) (sprintf "%s:exc %s" label e.Message :: log)
 
@@ -372,8 +384,11 @@ let internal gateShareRead (discovered : string array) (sess : SmbSession) =
         if i >= candidates.Length then tryEncrypted log
         else
             let share = candidates.[i]
+            // "it" additionally gets the oracle's exact accepted form:
+            // IP-host path \\192.168.10.38\it (impacket got treeId=1 with it).
+            let hostStr = if share = "it" && i = 0 then "192.168.10.38" else dcHost
             try
-                let status, treeId, dump = treeConnectEx sess msgId dcHost share 1 None
+                let status, treeId, dump = treeConnectEx sess msgId hostStr share 1 None
                 msgId <- msgId + 1UL
                 if status = 0u then
                     gate gateName "STATUS_SUCCESS (0x00000000)"
