@@ -338,7 +338,9 @@ let internal buildInitialAsReq (username : string) (realm : string) : byte array
 
 ///
 /// Internal overload accepting a fixed nonce for deterministic testing.
-/// Only exposed via InternalsVisibleTo for use by the prover test suite.
+/// Only exposed via InternalsVisibleTo; the consumers are the AS-REQ wire pins
+/// (tests/Fauli.Tests/AsReqWirePins.fs), which need a fixed nonce for
+/// byte-stable pins.
 /// 
 let internal buildInitialAsReqForProver (username : string) (realm : string) (nonce : int) : byte array =
     let now = DateTime.UtcNow
@@ -352,7 +354,9 @@ let internal buildAsReqWithPreAuth (username : string) (realm : string) (key : K
 
 ///
 /// Internal overload accepting a fixed nonce for deterministic testing.
-/// Only exposed via InternalsVisibleTo for use by the prover test suite.
+/// Only exposed via InternalsVisibleTo; the consumers are the AS-REQ wire pins
+/// (tests/Fauli.Tests/AsReqWirePins.fs), which need a fixed nonce for
+/// byte-stable pins.
 /// 
 let internal buildPreauthAsReqForProver (username : string) (realm : string) (key : Key) (now : DateTime) (nonce : int) : Result<byte array, AuthError> =
     buildPreAuthAsReq username realm key now nonce
