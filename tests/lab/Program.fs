@@ -280,13 +280,29 @@ let internal treeConnectEx (sess : SmbSession) (msgId : uint64) (hostStr : strin
     let wire =
         match mode, sess.SigningKey with
         | 2, _ ->
-            let pkt = encryptSmbMessage encFor sess.SessionId unsigned
+            // Encrypted messages carry the signature too: the reference
+            // (impacket sendSMB signs whenever SigningActivated, then wraps
+            // in the transform) puts SMB2_FLAGS_SIGNED + CMAC inside the
+            // ciphertext; an unsigned inner made Fauli's transforms look
+            // like protocol violations to the DC (RST) while the transform
+            // itself was byte-perfect — inner byte-diff vs a Windows-accepted
+            // request 2026-12-21.
+            let inner =
+                match sess.SigningKey with
+                | Some sk ->
+                    signMessage (toSigningDialect sess.Dialect) sess.SessionKey (Some sk) unsigned
+                | None -> unsigned
+            let pkt = encryptSmbMessage encFor sess.SessionId inner
             printfn "    (transform: cipher=%A wireLen=%d head=%s" encFor.Cipher pkt.Length (hex pkt 52)
-            printfn "     inner-plain: %s)" (hex unsigned 48)
+            printfn "     inner-plain: %s)" (hex inner 48)
             let dbg =
+                let nm =
+                    match encFor.Cipher with
+                    | Aes128Ccm -> "last-transform-ccm.bin"
+                    | _ -> "last-transform-gcm.bin"
                 match System.Environment.GetEnvironmentVariable "BH_AGENT_WORKSPACE" with
-                | null -> "last-transform.bin"
-                | ws -> System.IO.Path.Join(ws, "last-transform.bin")
+                | null -> nm
+                | ws -> System.IO.Path.Join(ws, nm)
             System.IO.File.WriteAllBytes(dbg, pkt)
             pkt
         | 1, Some sk -> signMessage (toSigningDialect sess.Dialect) sess.SessionKey (Some sk) unsigned
@@ -318,7 +334,20 @@ let internal gateAdminControl (sess : SmbSession) : unit =
             try
                 let status, treeId, dump = treeConnectEx sess msgId hostStr "ADMIN$" mode None
                 if status = 0u then
-                    gate gateName "STATUS_SUCCESS on some variant" (sprintf "%s -> 0x%08X treeId=%u" label status treeId) true
+                    // Forced encrypted probe (step 5): same session, next
+                    // msgId. Success proves the transform writer end to end;
+                    // RST would mean the DC could not parse/decrypt it.
+                    let encProbe =
+                        match sess.Encryption with
+                        | Some _ ->
+                            try
+                                let st2, tid2, _ =
+                                    treeConnectEx sess (msgId + 1UL) hostStr "ADMIN$" 2 None
+                                sprintf "0x%08X treeId=%u" st2 tid2
+                            with e -> sprintf "RST (%s)" e.Message
+                        | None -> "no-context"
+                    gate gateName "STATUS_SUCCESS on some variant"
+                        (sprintf "%s -> 0x%08X treeId=%u; encrypted-probe: %s" label status treeId encProbe) true
                 else
                     tryPlain (i + 1) (sprintf "%s:0x%08X[%s]" label status dump :: log)
             with e ->
@@ -348,6 +377,10 @@ let internal gateAdminControl (sess : SmbSession) : unit =
                         | Ok { connection = AuthSmb s2 } ->
                             match deriveEncryptionKeys SMB311 s2.SessionKey Aes128Ccm s2.PreauthHash with
                             | Ok (kEnc, kDec) ->
+                                printfn "    (ccm-keys: sessKey=%s preauth=%s encKey=%s decKey=%s)"
+                                    (hex s2.SessionKey 32)
+                                    (match s2.PreauthHash with Some h -> hex h 64 | None -> "none")
+                                    (hex kEnc 16) (hex kDec 16)
                                 let ccm =
                                     { Cipher = Aes128Ccm
                                       EncryptionKey = kEnc
@@ -391,8 +424,46 @@ let internal gateShareRead (discovered : string array) (sess : SmbSession) =
                 let status, treeId, dump = treeConnectEx sess msgId hostStr share 1 None
                 msgId <- msgId + 1UL
                 if status = 0u then
+                    let encProbe =
+                        match sess.Encryption with
+                        | Some enc ->
+                            printfn "    (share-gate keys: sessKey=%s preauth=%s encKey=%s)"
+                                (hex sess.SessionKey 32)
+                                (match sess.PreauthHash with Some h -> hex h 64 | None -> "none")
+                                (hex enc.EncryptionKey 16)
+                            let gcm =
+                                try
+                                    let st2, tid2, _ =
+                                        treeConnectEx sess (msgId + 1UL) hostStr share 2 None
+                                    sprintf "gcm:0x%08X treeId=%u" st2 tid2
+                                with e -> sprintf "gcm:RST"
+                            // Fresh session for CCM: the GCM probe may have
+                            // RST the socket.
+                            let ccm =
+                                match authenticate (mkRequest ConnectionType.SMB "ad-test-low") with
+                                | Ok { connection = AuthSmb s2 } ->
+                                    match deriveEncryptionKeys SMB311 s2.SessionKey Aes128Ccm s2.PreauthHash with
+                                    | Ok (kEnc, _) ->
+                                        printfn "     (ccm keys: sessKey=%s preauth=%s encKey=%s)"
+                                            (hex s2.SessionKey 32)
+                                            (match s2.PreauthHash with Some h -> hex h 64 | None -> "none")
+                                            (hex kEnc 16)
+                                        let cc =
+                                            { Cipher = Aes128Ccm
+                                              EncryptionKey = kEnc
+                                              DecryptionKey = kEnc }
+                                        try
+                                            let st3, tid3, _ =
+                                                treeConnectEx s2 (s2.NextMessageId + 1UL) hostStr share 2 (Some cc)
+                                            sprintf "ccm:0x%08X treeId=%u" st3 tid3
+                                        with e -> sprintf "ccm:RST"
+                                    | Error er -> sprintf "ccm:derive %A" er
+                                | _ -> "ccm:no-session"
+                            sprintf "%s; %s" gcm ccm
+                        | None -> "no-context"
                     gate gateName "STATUS_SUCCESS (0x00000000)"
-                        (sprintf "%s; share=%s signed-plaintext status=0x%08X treeId=%u head=%s" encNote share status treeId dump)
+                        (sprintf "%s; share=%s signed-plaintext status=0x%08X treeId=%u; encrypted-probe: %s head=%s"
+                            encNote share status treeId encProbe dump)
                         true
                 else
                     trySigned (i + 1) (sprintf "%s signed:0x%08X" share status :: log)

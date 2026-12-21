@@ -211,6 +211,10 @@ let private transformAad (header : byte array) : byte array =
 /// Encrypt a full SMB2 message (header+body) into a TRANSFORM_HEADER packet.
 let encryptSmbMessage (encryption : SmbEncryption) (sessionId : uint64) (plainSmb2 : byte array) : byte array =
     let nLen = nonceLength encryption.Cipher
+    // CCM uses an 11-byte nonce (impacket/Windows reference: 11 letters,
+    // AesCcm with an 11-byte nonce); GCM uses 12. A 12-byte CCM nonce
+    // changes the CCM tag entirely — the DC could not authenticate any
+    // Fauli transform and RST every encrypted request (2026-12-21).
     let nonce = RandomNumberGenerator.GetBytes(nLen)
     let nonce16 = Array.zeroCreate<byte> 16
     Array.Copy(nonce, 0, nonce16, 0, nLen)

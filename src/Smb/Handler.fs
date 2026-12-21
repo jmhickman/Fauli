@@ -239,7 +239,20 @@ let private sendRaw (stream : NetworkStream) (data : byte array) : byte array =
     readNetbiosMessage stream
 
 ///
-/// Build SMB2_PREAUTH_INTEGRITY_CAPABILITIES context (type 1) for SMB 3.1.1.
+/// Build an SMB2 negotiate context (MS-SMB2 2.2.6) with the given Id.
+let private negotiationContext (id : uint16) (data : byte array) : byte array =
+    // Empirical wire layout from a Windows-accepted negotiate (impacket
+    // capture, this DC): Id(2) DataLength(2) Reserved(4) then Data.
+    // (An Id|Reserved|DataLength|Reserved variant returns
+    // STATUS_INVALID_PARAMETER from this DC — it reads DataLength at +2.)
+    Array.append
+        (concatMany
+            [| uint16ToLe id
+               uint16ToLe (uint16 data.Length)
+               uint32ToLe 0u |])
+        data
+
+
 let private buildPreauthContext () : byte array =
     let salt = Array.zeroCreate<byte> 32
     Security.Cryptography.RandomNumberGenerator.Fill(salt)
@@ -249,7 +262,7 @@ let private buildPreauthContext () : byte array =
                uint16ToLe 32us         // SaltLength
                uint16ToLe 0x0001us     // SHA-512
                salt |]
-    concatMany [| uint16ToLe 0x0001us; uint16ToLe (uint16 data.Length); uint32ToLe 0u; data |]
+    negotiationContext 0x0001us data
 
 
 ///
@@ -262,7 +275,7 @@ let private buildEncryptionContext () : byte array =
             [| uint16ToLe 2us           // CipherCount
                uint16ToLe 0x0002us      // AES-128-GCM
                uint16ToLe 0x0001us |]   // AES-128-CCM
-    concatMany [| uint16ToLe 0x0002us; uint16ToLe (uint16 data.Length); uint32ToLe 0u; data |]
+    negotiationContext 0x0002us data
 
 
 ///
@@ -291,7 +304,10 @@ let private buildNegotiateContexts () : byte array =
     let c1 = buildPreauthContext ()
     let padC = pad8 c1.Length
     let c2 = buildEncryptionContext ()
-    Array.concat [| c1; padC; c2 |]
+    // Each context is padded to an 8-byte boundary (MS-SMB2 2.2.6),
+    // including the last — matches the DC-accepted reference request.
+    let padT = pad8 c2.Length
+    Array.concat [| c1; padC; c2; padT |]
 
 
 ///
@@ -393,6 +409,8 @@ let private cipherFromEncryptionContext (response : byte array) (off : int) (dat
 
 
 let private contextDataLen (cursor : ContextCursor) : int =
+    // DataLength at +2 — the wire layout Windows actually emits/accepts
+    // (verified against a DC-accepted negotiate capture, 2026-12-21).
     int (BitConverter.ToUInt16(cursor.response, cursor.offset + 2))
 
 
@@ -512,19 +530,28 @@ let private parseNegotiateResponse (client : TcpClient) (stream : NetworkStream)
 /// Then Buffer (variable), aligned to the offset specified by SecurityBufferOffset.
 /// 
 let private buildSessionSetupRequest (securityBlob : byte array) (sessionId : uint64) : byte array =
-    let structureSize = uint16ToLe 0x19us  // 25 per MS-SMB2
+    let structureSize = uint16ToLe 0x19us // 25 per MS-SMB2
     let securityBufferLength = uint16ToLe (uint16 securityBlob.Length)
-    let securityBufferOffset = uint16ToLe 0x58us
-    
+    // Byte-exact DC-accepted wire shape (impacket capture 2026-12-21):
+    //   @0 StructureSize=25, @2 Flags, @3 SecurityMode, @4 Capabilities(4),
+    //   @8 Channel(4), @12 SecurityBufferOffset=88(2), @14 Length(2),
+    //   @16 PreviousSessionId(8, zero), blob at body+24 = packet 88.
+    //   Hypothesis tested-and-falsified on the wire (2026-12-21): this
+    //   layout causing the first-transform RST (DC reading a zero
+    //   SecurityBufferLength and never arming session encryption keys) —
+    //   the DC returns SUCCESS with SessionFlags=0x0 for this exact body
+    //   and the first transform RSTs regardless; do not "fix" the layout.
+    let securityBufferOffset = uint16ToLe 88us
+
     concatMany [|
         structureSize
-        [| 0x00uy |]                    // Flags
-        [| 0x01uy |]                    // SecurityMode = SIGNING_ENABLED
-        uint32ToLe 0x00000000u                // Capabilities = 0 (no special)
-        uint32ToLe 0x00000000u                // Channel (reserved)
-        securityBufferOffset            // SecurityBufferOffset (2 bytes)
-        securityBufferLength            // SecurityBufferLength (2 bytes)
-        uint64ToLe 0x0000000000000000uL       // PreviousSessionId (8 bytes, 0 for first request)
+        [| 0x00uy |] // Flags
+        [| 0x01uy |] // SecurityMode = SIGNING_ENABLED
+        uint32ToLe 0x00000000u // Capabilities = 0 (no special)
+        uint32ToLe 0x00000000u // Channel (reserved)
+        securityBufferOffset // SecurityBufferOffset @12
+        securityBufferLength // SecurityBufferLength @14
+        uint64ToLe sessionId // @16: 0 on the wire (bind/continuation use)
         securityBlob
     |]
 
