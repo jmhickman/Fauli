@@ -328,3 +328,48 @@ byte-diff evidence -> `1bce084` AES-256 audit proof (327/327) ->
 `18380ec` (189/189) -> `5f6c8e4` mitsuki wire-truth + Type3-pending
 gate -> `8cf7e1b` KEEP annotation -> `d1b84f0` DELETE executed -> this
 report.
+
+## Stage 8 — Type3 unified on intersection (owner third ruling, 2026-12-21)
+
+**Ruling:** Type3 negotiate-flag selection UNIFIED ON INTERSECTION across
+both transports — SMB pass-through (`type3Flags = id`) became
+Type1-and-Type2 like LDAP. `NtlmSpnegoPolicy` field shape kept; both
+call sites intersect. (`8fb0ae5`, matrix `021444f`.)
+
+### Wire proof (DC taps, labrun73)
+
+| Tap | Type1 (ours) | Type2 (DC) | Type3 (ours) | Intersect |
+|---|---|---|---|---|
+| SMB | `0xE28C8237` | `0xE2898235` | `0xE2888235` | `0xE2898235 &&{ & } ; 0xE28C8237 = 0xE2888235` ✓ |
+| LDAP | `0xA2880205` | `0xA2890205` | `0xA2880205` | `0xA2890205 &&{ & } ; 0xA2880205 = 0xA2880205` ✓ |
+
+The discriminating bit is `REQUEST_NON_NT_SESSION_KEY` (0x00010000): the
+DC sets it in both Type2 responses, neither of our Type1 sets carries
+it. Under pass-through it entered SMB Type3; under intersection it is
+dropped on both transports. Every NTLM gate — DC, Samba-GCM and Mitsuki
+binds, signed and encrypted reads — stays green with the new SMB Type3
+DWORD: all three servers accept the intersecting stance.
+
+### Tier-1 resilience matrix (unit suite)
+
+Table-driven crafted-Type2 matrix through the production policies
+(`NtlmType3IntersectionTests.fs`): server mirrors our set / adds
+TARGET_INFO to a minimal set / DOMAIN vs SERVER target-type variants /
+ESS off / SEAL-without-SIGN / 128-only / 56-only / neither / unrequested
+extras — each asserting Type3 equals the hand-written expected set
+exactly, plus an LDAP mirror row and a negative control proving the old
+pass-through stance would fail the extras row (the matrix cannot
+degenerate into a tautology). Suite 327 -> **330**.
+
+### Stage 8 tally — FINAL
+
+28 gates: **27 PASS, 1 FINDING, 0 FAIL** (`labrun73`). The sole FINDING
+is the environmental LDAP fileShare discovery. The former Type3-pending
+gate is now a PASS asserting `Type3 == Type2 &&{ & } ; Type1` on both wire
+taps. Suite 330/330 at every commit.
+
+### Commit chain (Stage 8)
+
+`c0428bb` (Stage 7 close) -> `8fb0ae5` intersection ruling + tap-gate
+flip + spnego-map/refactor-plan adjudication -> `021444f` Tier-1
+mutation matrix (330/330) -> this report -> release 2026.12.2.
