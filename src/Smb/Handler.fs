@@ -268,17 +268,19 @@ let private buildPreauthContext () : byte array =
 
 ///
 /// Build SMB2_ENCRYPTION_CAPABILITIES context (type 2).
-/// Offer AES-128-CCM first (matching the DC-accepted reference client,
-/// which advertises CipherCount=1 ids=[1]) — the server arms the cipher it
-/// sees advertised/selected; advertising GCM-first made the DC arm CCM
-/// while Fauli's GCM transforms declared CipherId=2 on a CCM-armed session
-/// (lab AD-Server-01, 2026-12-21). CCM is also the only cipher the DC was
-/// ever observed to actually use on the wire.
+/// Offer AES-128-GCM then AES-128-CCM. The first-transform RST fix was
+/// NOT the advertisement — it was the client-side GCM re-preference in
+/// cipher selection (f839f9f keeps server-first-listed semantics). The
+/// full list is restored so GCM-only servers (hardened Windows policy,
+/// GCM-restricted Samba/NAS) negotiate GCM instead of getting CCM or
+/// nothing (owner ruling 2026-12-21; proven against a GCM-only Samba
+/// 4.24 instance in the lab gate).
 ///
 let private buildEncryptionContext () : byte array =
     let data =
         concatMany
-            [| uint16ToLe 1us           // CipherCount
+            [| uint16ToLe 2us           // CipherCount
+               uint16ToLe 0x0002us      // AES-128-GCM
                uint16ToLe 0x0001us |]   // AES-128-CCM
     negotiationContext 0x0002us data
 

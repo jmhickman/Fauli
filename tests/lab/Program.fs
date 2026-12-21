@@ -775,10 +775,112 @@ let internal replayProbes (user : string) : unit =
         printfn "    (REPLAY P-D: %s | %s | %s)" r1 r2 r3
     | _ -> printfn "    (REPLAY P-D: no session)"
 
+// ------------------------------------------------- Samba GCM oracle (127.0.0.2)
+// The GCM seal/KDF-label/nonce path was never exercised by a server that
+// actually SELECTED GCM — this DC arms CCM (the reference client
+// advertises CCM-only). A local Samba 4.24 instance restricted to
+// AES-128-GCM (standalone, tdbsam local user) is the oracle: cipher lists
+// intersect at GCM only, so a green gate here is positive proof of the
+// GCM code path against a real server. Owner ruling 2026-12-21.
+let sambaHost =
+    match Host.create "127.0.0.2" with
+    | Ok h -> h
+    | Error e -> failwithf "samba host: %A" e
+
+let sambaPassword () =
+    match Environment.GetEnvironmentVariable "FAULI_SAMBA_PASSWORD" with
+    | null -> failwith "FAULI_SAMBA_PASSWORD not set"
+    | pw -> pw
+
+let internal sambaNtlm : ProtocolHandlerParams =
+    ProtocolHandlerParams.NtlmResponse
+        { authResponse = NtlmAuthResponse [||]
+          userName = UserName "smbtest"
+          domain = DomainName "SMBTEST"
+          password = Password (sambaPassword ()) }
+
+let private sambaCipherOf (s : SmbSession) =
+    match s.Encryption with
+    | Some e -> sprintf "%A" e.Cipher
+    | None -> "no-encryption-context"
+
+let private sambaChoseGcm (s : SmbSession) =
+    match s.Encryption with
+    | Some e -> e.Cipher = Aes128Gcm
+    | None -> false
+
+let gateSambaGcm () =
+    match handleSmb sambaHost false sambaNtlm with
+    | Ok resp ->
+        let (AuthSmb s) = resp.connection
+        gate "Samba negotiate + NTLM session (GCM-only server)"
+            "session up, signing on, server-selected cipher AES-128-GCM"
+            (sprintf "sessionId=0x%016X signing=%b cipher=%s"
+                s.SessionId s.SigningKey.IsSome (sambaCipherOf s))
+            (s.SigningKey.IsSome && sambaChoseGcm s)
+        match handleSmb sambaHost true sambaNtlm with
+        | Ok resp2 ->
+            let (AuthSmb s2) = resp2.connection
+            try
+                let status, treeId, _ =
+                    treeConnectEx s2 s2.NextMessageId "127.0.0.2" "testshare" 2 None
+                gate "Samba encrypted tree connect (GCM seal round-trip)"
+                    "0x00000000 treeId>=1, transform response decrypted"
+                    (sprintf "cipher=%s status=0x%08X treeId=%u"
+                        (sambaCipherOf s2) status treeId)
+                    (status = 0u && sambaChoseGcm s2)
+                // real share read: QUERY_DIRECTORY over the encrypted tree
+                if status = 0u then
+                    let pattern = Encoding.Unicode.GetBytes "*"
+                    let body =
+                        Array.concat
+                            [| le16 33us; [| 1uy; 1uy |]; le32 0u; le32 0u
+                               le32 65536u; le16 88us
+                               le16 (uint16 pattern.Length); le32 0u; pattern |]
+                    let unsigned =
+                        Array.append
+                            (buildSmb2Header 14us (s2.NextMessageId + 1UL)
+                                s2.SessionId treeId 1us)
+                            body
+                    let inner =
+                        match s2.SigningKey with
+                        | Some sk ->
+                            signMessage (toSigningDialect s2.Dialect)
+                                s2.SessionKey (Some sk) unsigned
+                        | None -> unsigned
+                    let enc =
+                        match s2.Encryption with
+                        | Some e -> e
+                        | None -> failwith "samba: no encryption context"
+                    let framed = wrapNetbiosMessage (encryptSmbMessage enc s2.SessionId inner)
+                    s2.Stream.Write(framed, 0, framed.Length)
+                    s2.Stream.Flush()
+                    let plain =
+                        let resp = readNetbiosMessage s2.Stream
+                        if resp.Length > 0 && resp.[0] = 0xFDuy then
+                            decryptSmbTransform enc resp
+                        else
+                            resp
+                    let qStatus = BitConverter.ToUInt32(plain, 8)
+                    let outLen = BitConverter.ToUInt32(plain, 40)
+                    gate "Samba share read (encrypted QUERY_DIRECTORY)"
+                        "0x00000000, OutputBufferLength>0 (directory entry decrypted)"
+                        (sprintf "status=0x%08X outputLength=%u" qStatus outLen)
+                        (qStatus = 0u && outLen > 0u)
+            with e ->
+                gate "Samba encrypted tree connect (GCM seal round-trip)"
+                    "0x00000000, transform response decrypted"
+                    (sprintf "exception %s" e.Message) false
+        | Error er ->
+            gate "Samba encrypted tree connect (GCM seal round-trip)"
+                "0x00000000" (sprintf "armed session: %A" er) false
+    | Error er ->
+        gate "Samba negotiate + NTLM session (GCM-only server)"
+            "session up with AES-128-GCM" (sprintf "%A" er) false
+
 let main () =
     let sw = Diagnostics.Stopwatch.StartNew()
     gateType1Flags ()
-
     // NTLM token capture on loopback-forwarded transports (owner decision data)
     let tapHost =
         match Host.create "127.0.0.1" with
@@ -813,6 +915,7 @@ let main () =
     | _ -> printfn "    (KEYDUMP low-ntlm: no session)"
     kdfCrossCheck ()
     replayProbes "ad-test-low"
+    gateSambaGcm ()
 
     let passed = results |> Seq.filter snd |> Seq.length
     printfn "\n=== summary: %d/%d gates passed in %ds ===" passed results.Count (sw.Elapsed.Seconds)
