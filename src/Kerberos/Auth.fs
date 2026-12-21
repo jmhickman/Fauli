@@ -482,29 +482,40 @@ let private extractSessionKeyBytes (encAsRepPart : BerValue) (encEtype : int) : 
 
 ///
 /// Decrypt the AS-REP enc-part and extract the TGT session key.
+/// One step body: enc-part extraction, key selection for the rep's etype,
+/// decryption, and session-key/ticket extraction share one error channel;
+/// every missing piece raises the same TGT-acquisition failure.
 let private extractTgtSessionKey (rep : BerValue) (etype : EncryptionType) (key : Key) (saltStr : string) (password : string) : Result<TgtResult, AuthError> =
-    match extractEncPartCipher rep, extractEncPartEtype rep with
-    | None, _ | _, None -> KerberosTGTAcquisitionFailed |> Error
-    | Some encCipher, Some encEtype ->
-        let decryptKeyResult =
+    result {
+        let! encCipher =
+            match extractEncPartCipher rep with
+            | Some cipher -> cipher |> Ok
+            | None -> KerberosTGTAcquisitionFailed |> Error
+        let! encEtype =
+            match extractEncPartEtype rep with
+            | Some repEtype -> repEtype |> Ok
+            | None -> KerberosTGTAcquisitionFailed |> Error
+        let! decryptKey =
             match encEtype = int etype with
             | true -> key |> Ok
             | false -> derivedKey (enum<EncryptionType> encEtype) password saltStr
-        match decryptKeyResult with
-        | Error e -> e |> Error
-        | Ok decryptKey ->
-            match decryptBytesOr KerberosTGTAcquisitionFailed decryptKey KeyUsage.AsRepEncPart encCipher with
-            | Error e -> e |> Error
-            | Ok plain ->
-                match extractSessionKeyBytes (parseBer plain) encEtype, extractTicketBytes rep with
-                | None, _ | _, None -> KerberosTGTAcquisitionFailed |> Error
-                | Some sessionKey, Some ticketBytes ->
-                    { TgtResult.ticketBytes = ticketBytes
-                      sessionKey = sessionKey
-                      sessionKeyType = int sessionKey.enctype
-                      cname = extractCname rep
-                      crealm = extractCrealm rep
-                      serverTime = None } |> Ok
+        let! plain = decryptBytesOr KerberosTGTAcquisitionFailed decryptKey KeyUsage.AsRepEncPart encCipher
+        let! sessionKey =
+            match extractSessionKeyBytes (parseBer plain) encEtype with
+            | Some sk -> sk |> Ok
+            | None -> KerberosTGTAcquisitionFailed |> Error
+        let! ticketBytes =
+            match extractTicketBytes rep with
+            | Some bytes -> bytes |> Ok
+            | None -> KerberosTGTAcquisitionFailed |> Error
+        return
+            { TgtResult.ticketBytes = ticketBytes
+              sessionKey = sessionKey
+              sessionKeyType = int sessionKey.enctype
+              cname = extractCname rep
+              crealm = extractCrealm rep
+              serverTime = None }
+    }
 
 
 ///
@@ -637,39 +648,31 @@ let private sendPreAuthRequest (state : AsExchange) : Result<AsExchange, AuthErr
 
 
 ///
-/// Step 3: Validate the pre-auth response and extract the TGT.
+/// Step 3: Validate the pre-auth response, extract the TGT, and stamp the
+/// server-aligned time onto the result.
 let private extractTgtFromState (state : AsExchange) : Result<TgtResult, AuthError> =
-    match checkPreAuthAsRep state.preAuthResponse with
-    | Error e -> e |> Error
-    | Ok berRep ->
-        extractTgtSessionKeyFromRep
-            state.initialResponse
-            state.requestedEtype
-            state.password
-            state.realm
-            state.username
-            berRep
-
-
-///
-/// Stamp server-aligned time onto a successful TGT result.
-let private applyServerTime (preAuthNow : DateTime) (tgtResult : Result<TgtResult, AuthError>) : Result<TgtResult, AuthError> =
-    match tgtResult with
-    | Error e -> e |> Error
-    | Ok tgt -> setServerTime preAuthNow tgt |> Ok
+    result {
+        let! berRep = checkPreAuthAsRep state.preAuthResponse
+        let! tgt =
+            extractTgtSessionKeyFromRep
+                state.initialResponse
+                state.requestedEtype
+                state.password
+                state.realm
+                state.username
+                berRep
+        return setServerTime state.preAuthNow tgt
+    }
 
 
 ///
 /// Runs the full AS exchange using the state record and named steps.
 let private runTgtAcquisition (initial : AsExchange) : Result<TgtResult, AuthError> =
-    match sendInitialRequest initial with
-    | Error e -> e |> Error
-    | Ok afterInitial ->
-        match sendPreAuthRequest afterInitial with
-        | Error e -> e |> Error
-        | Ok afterPreAuth ->
-            extractTgtFromState afterPreAuth
-            |> applyServerTime afterPreAuth.preAuthNow
+    result {
+        let! afterInitial = sendInitialRequest initial
+        let! afterPreAuth = sendPreAuthRequest afterInitial
+        return! extractTgtFromState afterPreAuth
+    }
 
 
 ///
