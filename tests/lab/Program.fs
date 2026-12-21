@@ -268,7 +268,15 @@ let internal treeConnectEx (sess : SmbSession) (msgId : uint64) (hostStr : strin
     let unsigned = Array.append header body
     let wire =
         match mode, sess.SigningKey, sess.Encryption with
-        | 2, _, Some enc -> encryptSmbMessage enc sess.SessionId unsigned
+        | 2, _, Some enc ->
+            let pkt = encryptSmbMessage enc sess.SessionId unsigned
+            printfn "    (transform: cipher=%A wireLen=%d head=%s" enc.Cipher pkt.Length (hex pkt 52)
+            let dbg =
+                match System.Environment.GetEnvironmentVariable "BH_AGENT_WORKSPACE" with
+                | null -> "last-transform.bin"
+                | ws -> System.IO.Path.Join(ws, "last-transform.bin")
+            System.IO.File.WriteAllBytes(dbg, pkt)
+            pkt
         | 1, Some sk, _ -> signMessage (toSigningDialect sess.Dialect) sess.SessionKey (Some sk) unsigned
         | _ -> unsigned
     let framed = wrapNetbiosMessage wire
@@ -307,7 +315,11 @@ let internal gateAdminControl (sess : SmbSession) : unit =
         match authenticate (mkRequest ConnectionType.SMB "administrator") with
         | Ok { connection = AuthSmb s } ->
             match s.Encryption with
-            | Some _ ->
+            | Some enc ->
+                printfn "    (keys: sessKey=%s" (hex s.SessionKey 32)
+                printfn "     preauth=%s)" (match s.PreauthHash with Some h -> hex h 64 | None -> "none")
+                printfn "     encKey=%s" (hex enc.EncryptionKey 16)
+                printfn "     decKey=%s)" (hex enc.DecryptionKey 16)
                 try
                     let status, treeId, _ = treeConnectEx s (s.NextMessageId + 1UL) dcHost "ADMIN$" 2
                     gate gateName "STATUS_SUCCESS on some variant"
@@ -321,32 +333,61 @@ let internal gateAdminControl (sess : SmbSession) : unit =
     tryPlain 0 []
 
 let internal gateShareRead (discovered : string array) (sess : SmbSession) =
+    // Owner-supplied share name "it" leads; discovery results and historical
+    // guesses follow (2026-12-21: discovery returned 0 entries, owner gave
+    // the name directly).
     let candidates =
-        Array.append discovered [| "IT_Folders"; "IT-Folders"; "Shares"; "IPC$" |]
+        Array.append discovered [| "it"; "IT_Folders"; "IT-Folders"; "Shares"; "IPC$" |]
         |> Array.filter (fun s -> s.Length > 0)
         |> Array.distinct
     let gateName = "SMB share read as ad-test-low (tree connect)"
     let encNote = sprintf "encrypted-session=%b" sess.Encryption.IsSome
     let mutable msgId = sess.NextMessageId
-    let rec tryNext (i : int) (log : string list) : unit =
-        if i >= candidates.Length then
-            let observed = String.concat "; " (List.rev log)
-            gate gateName "STATUS_SUCCESS (0x00000000) on the low-priv share" (sprintf "%s; no candidate connected: %s" encNote observed) false
+    // Signed-plaintext ladder first (session survives ACCESS_DENIED); the
+    // encrypted variant runs last because a rejected transform RSTs the
+    // transport and would cut the ladder short.
+    let rec trySigned (i : int) (log : string list) : unit =
+        if i >= candidates.Length then tryEncrypted log
         else
             let share = candidates.[i]
             try
-                let mode = if sess.Encryption.IsSome then 2 else 1
-                let status, treeId, dump = treeConnectEx sess msgId dcHost share mode
+                let status, treeId, dump = treeConnectEx sess msgId dcHost share 1
                 msgId <- msgId + 1UL
                 if status = 0u then
-                    let observed = sprintf "%s; share=%s status=0x%08X treeId=%u head=%s (signed TREE_CONNECT accepted)" encNote share status treeId dump
-                    gate gateName "STATUS_SUCCESS (0x00000000)" observed true
+                    gate gateName "STATUS_SUCCESS (0x00000000)"
+                        (sprintf "%s; share=%s signed-plaintext status=0x%08X treeId=%u head=%s" encNote share status treeId dump)
+                        true
                 else
-                    tryNext (i + 1) (sprintf "%s:0x%08X[%s]" share status dump :: log)
+                    trySigned (i + 1) (sprintf "%s signed:0x%08X" share status :: log)
             with e ->
                 msgId <- msgId + 1UL
-                tryNext (i + 1) (sprintf "%s:exception %s" share e.Message :: log)
-    tryNext 0 []
+                trySigned (i + 1) (sprintf "%s signed:exception %s" share e.Message :: log)
+    and tryEncrypted (log : string list) =
+        match sess.Encryption with
+        | None ->
+            gate gateName "STATUS_SUCCESS (0x00000000)"
+                (sprintf "%s; no encryption context; signed ladder: %s" encNote (String.concat "; " (List.rev log)))
+                false
+        | Some _ ->
+            let share = if candidates.Length > 0 then candidates.[0] else "it"
+            try
+                let status, treeId, dump = treeConnectEx sess msgId dcHost share 2
+                msgId <- msgId + 1UL
+                if status = 0u then
+                    gate gateName "STATUS_SUCCESS (0x00000000)"
+                        (sprintf "%s; share=%s encrypted status=0x%08X treeId=%u head=%s" encNote share status treeId dump)
+                        true
+                else
+                    gate gateName "STATUS_SUCCESS (0x00000000)"
+                        (sprintf "%s; encrypted share=%s status=0x%08X; signed ladder: %s"
+                            encNote share status (String.concat "; " (List.rev log)))
+                        false
+            with e ->
+                gate gateName "STATUS_SUCCESS (0x00000000)"
+                    (sprintf "%s; encrypted share=%s exception %s; signed ladder: %s"
+                        encNote share e.Message (String.concat "; " (List.rev log)))
+                    false
+    trySigned 0 []
 
 // ------------------------------------------------------------- NTLM token tap
 // Loopback-forwarded transports so the NTLM blobs Fauli actually puts on the
