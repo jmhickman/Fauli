@@ -96,22 +96,6 @@ let private generalStringAt (items : BerValue list) (tag : int) : string option 
 
 
 ///
-/// Integer under a context tag, or a default when missing.
-let private integerAtOr (items : BerValue list) (tag : int) (defaultValue : int) : int =
-    match contextAt items tag with
-    | Some v -> defaultArg (asInteger v) defaultValue
-    | None -> defaultValue
-
-
-///
-/// OCTET STRING under a context tag, or empty when missing.
-let private octetStringAtOrEmpty (items : BerValue list) (tag : int) : byte array =
-    match contextAt items tag with
-    | Some v -> defaultArg (asOctetString v) [||]
-    | None -> [||]
-
-
-///
 /// Parse a PrincipalName from BER (RFC 4120 §7.5.1).
 /// [0] name-type (Int32), [1] name-string (SEQUENCE OF KerberosString)
 /// 

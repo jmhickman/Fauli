@@ -446,7 +446,7 @@ let private extractSnameParts (snFields : BerValue list) : byte array =
 
 ///
 /// Integer under a context tag, or a default when missing.
-let private integerAtOr (fields : BerValue list) (tag : int) (defaultValue : int) : int =
+let internal integerAtOr (fields : BerValue list) (tag : int) (defaultValue : int) : int =
     match contextAt fields tag with
     | Some v -> defaultArg (asInteger v) defaultValue
     | None -> defaultValue
@@ -462,7 +462,7 @@ let private generalStringAtOrEmpty (fields : BerValue list) (tag : int) : string
 
 ///
 /// OCTET STRING under a context tag, or empty when missing.
-let private octetStringAtOrEmpty (fields : BerValue list) (tag : int) : byte array =
+let internal octetStringAtOrEmpty (fields : BerValue list) (tag : int) : byte array =
     match contextAt fields tag with
     | Some v -> defaultArg (asOctetString v) [||]
     | None -> [||]
