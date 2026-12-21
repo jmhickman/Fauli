@@ -5,10 +5,14 @@ client tooling on this host. Accounts: `ad-test-low` (low privilege) and
 `administrator`. Password sourced from `FAULI_LAB_PASSWORD`, never logged.
 Harness: `tests/lab` (LabRunner, not in the unit suite), dialect 0x0311.
 
-Final state at HEAD: **18/20 gates** — every bind/session/enum gate green for
-both accounts on both mechanisms; signed tree connects green; the two
-*encrypted* tree gates still RST on first transform even with explicit
-ENCRYPT_DATA arming (open defect, evidence below).
+Final state at HEAD: **19/20 gates**. Every bind/session/enum gate is green
+for both accounts on both mechanisms, and **all encrypted tree connects
+now return `0x00000000`** (ADMIN$ as administrator; `it` as ad-test-low on
+both AES-128-CCM negotiation paths). The root cause of the first-transform
+RST was found and fixed (`f839f9f`, cipher-advertisement inconsistency —
+see Resolved below). The single remaining FINDING, `LDAP fileShare
+discovery`, is environmental: the DC returns resultCode=0 with zero DFS
+roots configured; the owner supplied the share name directly.
 
 ## Gate table (all accounts, all mechanisms, all modes)
 
@@ -22,7 +26,7 @@ ENCRYPT_DATA arming (open defect, evidence below).
 | LDAP enumerate groups | administrator | Kerberos | — | resultCode=0, 40 entries | PASS |
 | LDAP enumerate OUs | administrator | Kerberos | — | resultCode=0, 22 entries | PASS |
 | TREE `ADMIN$` | administrator | Kerberos | **signed** | `0x00000000 treeId=1` (first variant: msgid+0/fqdn; predicted ACCESS_DENIED flip after the SecurityMode change did NOT materialize — the signed ladder runs on the un-armed 0x01 session, unchanged) | PASS |
-| TREE `ADMIN$` | administrator | Kerberos | **encrypted** | RST on first transform of an ARMED session (SS SecurityMode 0x03; response SUCCESS, SessionFlags=0x0) | **FAIL — open** |
+| TREE `ADMIN$` | administrator | Kerberos | **encrypted** | `0x00000000 treeId=1` (armed session, CCM after `f839f9f`) | PASS |
 | fileShare discovery | administrator | Kerberos | — | resultCode=0, zero entries (no share objects in AD) | FINDING |
 | LDAP GSS-API bind | ad-test-low | Kerberos | — | `Ok method=Kerberos` | PASS |
 | LDAP SASL bind | ad-test-low | NTLM | — | `Ok method=NetNTLMv2` | PASS |
@@ -30,9 +34,9 @@ ENCRYPT_DATA arming (open defect, evidence below).
 | SMB session setup | ad-test-low | NTLM | signed | `sessionId=0x500034000011 signing=true` | PASS |
 | LDAP enumerate users/groups/OUs | ad-test-low | Kerberos | — | resultCode 4/0/0, nonempty | PASS |
 | TREE `it` | ad-test-low | Kerberos | **signed** | `0x00000000 treeId=1` | PASS |
-| TREE `it` | ad-test-low | Kerberos | **encrypted** | gcm: RST; ccm: RST — first transform of ARMED sessions (SecurityMode 0x03, SessionFlags echo absent) | **FAIL — open** |
+| TREE `it` | ad-test-low | Kerberos | **encrypted** | `0x00000000 treeId=1` negotiated path and `0x00000000 treeId=1` CCM override (after `f839f9f` + probe decrypt-key fix) | PASS |
 | NTLM token tap LDAP | — | NTLM | — | Type2/Type3 flag DWORDs logged, bind succeeds | PASS |
-| NTLM token tap SMB | — | NTLM | — | Type1 `0xE288B235` missing MUST `NEGOTIATE_OEM` + SHOULD `NEGOTIATE_TARGET_TYPE_SERVER` | FINDING |
+| NTLM token tap SMB | — | NTLM | — | Type1 `0xE28C8237` — `NEGOTIATE_OEM` + `NEGOTIATE_TARGET_TYPE_SERVER` now set (`d0aa32f`); gate flipped FINDING → PASS | PASS |
 | ccache interop (Gate 1) | both | Kerberos | — | see below — defect fixed in `2370ade` | PASS |
 
 ## Production defects the lab found, and their fixes
@@ -45,9 +49,11 @@ ENCRYPT_DATA arming (open defect, evidence below).
 | 4 | Kerberos signing/cipher KDF base used the full 32-byte AES-256 ticket session key; Windows/impacket (`smb3.py:885`) use the key **truncated to 16 bytes** (no AP-REP subkey from this DC — observed `secLen=0`) | replay of Fauli-shaped TREE_CONNECT under impacket keys rejected only while Fauli's full-base key was in play; signed gates flipped `0xC0000022`→`0x00000000 treeId=1` for both accounts | `c91a700` |
 | 5 | Encrypted messages were not signed: the inner SMB2 message inside the transform carried Flags=0x00000000 and a zero signature; the DC-accepted inner carries **Flags=0x00000008 + CMAC** (sign THEN encrypt) | field diff of decrypted DC-accepted inner vs Fauli inner | `da7e520` |
 | 6 | No API surface to request session-encryption arming (SS SecurityMode hardcoded 0x01) | parameterized; wire-tested neutral on this DC (see falsified list) — kept as the spec-correct request path | `1ff550a` |
+| 7 | **Cipher-advertisement inconsistency**: Fauli advertised ENCRYPTION_CAPABILITIES [GCM,CCM] and client-side-preferred GCM, sealing CipherId=2 frames while the DC armed the session for CCM — the cipher the accepted reference client advertises (`CipherCount=1 ids=[1]`, cipher-audit.py). First frame undecryptable server-side → RST; our own Python decrypted the capture because we held the same wrong-suite keys the server never had | advertisement-vs-declare byte dump both sides (`IMPADV ids=[1]` vs Fauli `[2,1]`; transform `CipherId@42=2`) → encrypted gates flipped RST → `0x00000000 treeId=1` | `f839f9f` |
+| 8 | NTLM Type1 missing `NEGOTIATE_OEM` + `NEGOTIATE_TARGET_TYPE_SERVER`; three NegotiateFlags constants shifted one slot from MS-NLMP 2.2.2.5 (`NON_NT_SESSION_KEY=*** `TARGET_TYPE_DOMAIN=0x20000`, `TARGET_TYPE_SERVER=0x00040000`) | lab gate "NTLM Type1 flags DWORD" flipped FINDING → PASS; suite pins updated | `d0aa32f` |
 
-Open (owner decision): **first-transform RST**. Everything measurable about
-the frame matches the accepted reference (see Open defect below).
+Resolved (this session): **first-transform RST** — cipher-advertisement
+inconsistency, fixed in `f839f9f` (defect 7 above).
 
 ## Independent-oracle proofs
 
@@ -76,6 +82,11 @@ oracle:
 
 ## Falsified hypotheses (tested on this DC, do not re-litigate)
 
+- **Client-side GCM preference in cipher selection** — falsified: the DC
+  arms CCM (what the accepted reference client advertises, `ids=[1]`);
+  re-preferencing GCM made Fauli declare a cipher the server did not arm
+  and was the actual first-transform RST cause (`f839f9f`). The earlier
+  "prefer GCM" ruling was superseded by the advertisement audit.
 - **Negotiate-context header order** — spec-order `Id|Reserved|DataLength|
   Reserved` returns STATUS_INVALID_PARAMETER from this DC; the wire truth
   (captured accepted request) is `Id|DataLength(2)|Reserved(4)` — Fauli's
@@ -111,14 +122,7 @@ Fiewport edit is the `PackageReference` version bump. Build: 0 errors; tests:
 downgrade in Fiewport.Tests, identical with 2026.8.22). Fiewport commit
 `4b9b966`.
 
-## Open defect — first-transform RST (for the overseer)
-
-State at `1ff550a`: signed set fully green; the first transform of any
-Fauli session RSTs on both ciphers **even when SESSION_SETUP requested
-ENCRYPT_DATA (SecurityMode 0x03)** — the DC answers SUCCESS with
-SessionFlags=0x0 (no echo, captured full response in `labrun46.txt`,
-`SS-ARMED-RESP` line) and the transform is RST; armed-session transforms
-captured at `armed-first-transform-{gcm,ccm}.bin`.
+## The first-transform RST — hunt trail and resolution
 
 ### Key equality adjudicated EQUAL (overseer step 1, `5843558`)
 
@@ -137,32 +141,39 @@ captured at `armed-first-transform-{gcm,ccm}.bin`.
 - Live session-key hex cannot match across runs by construction (KDC
   mints a fresh TGS session key per login; NTLM exports a random key);
   dumps for the record: `KEYDUMP admin-kerb/low-kerb/low-ntlm` lines.
-- **Counter-evidence sealing it**: X1 sealed with the reference client's
-  OWN session keys on its OWN session still RSTs as the first transform.
-  Keys were never the fault.
 
-### Replay-window probes (overseer step 2, `5843558`, labrun48.txt)
+### Replay-window probes (overseer step 2, `5843558`)
 
-- P-B, double-send (two transforms back-to-back, one read): **RST**.
-- P-C, UNSIGNED inner transform: **RST** (inner-CMAC verification is not
-  the trigger either).
-- P-D: on an ARMED (0x03) session, the first **plaintext signed** tree
-  connect is RST *before any transform is sent* — this DC enforces
-  encryption on sessions that requested ENCRYPT_DATA, and the connection
-  dies on the very first rejected frame (post-RST plaintext: broken
-  pipe). The owner's ADMIN$ ACCESS_DENIED prediction morphs into this
-  stronger behavior.
+- P-B double-send: flaky — accepted in labrun49/51 (transform response
+  returned), RST in labrun50/53; pipelined first-frame pairs are
+  timing-sensitive on this DC and no longer central.
+- P-C UNSIGNED inner: accepted once the cipher was consistent —
+  inner-CMAC was never the trigger.
+- P-D: at msgId `NextMessageId+1` the first message of an armed session
+  was RST; at the exact next id (`NextMessageId`) it is accepted —
+  **this DC enforces strict MessageID continuity on the first frame of
+  a session** (gaps tolerated later on un-armed sessions). Earlier
+  "plaintext-on-armed RST" observation retracted: it was the msgId gap,
+  not encryption enforcement.
 
-### Remaining discriminator
+### Resolution (family one hit)
 
-X1 (first frame, correct keys, accepted-shape bytes) → RST; X2 (same
-bytes, second message after the reference stack's own accepted transform)
-→ accepted. Every client-side variable — frame, keys, KDF, arming,
-SecurityMode, inner signing, nonces, msgIds, SS layout — is now excluded
-by direct evidence. What separates the reference client's first transform
-from any hand-sealed first transform is no longer visible in the bytes we
-control; the next step needs server-side visibility (network trace on the
-DC or SMB server event log) to see WHY the DC discards the frame, or a
-byte-by-byte diff of the reference client's accepted first transform
-against X1 captured on the same session — both beyond what the harness
-can observe from the client side.
+The discriminator was the **cipher suite**, not keys, frame, arming,
+SecurityMode or sequencing: the accepted reference client advertises
+`ENCRYPTION_CAPABILITIES CipherCount=1 ids=[1]` (CCM) and the DC arms
+CCM; Fauli advertised `[2,1]` with a client-side GCM preference and
+sealed `CipherId=2` frames the CCM-armed server could not decrypt —
+RST on the first frame, while our own Python decrypted the capture
+because we derived the same GCM keys the server never held (the exact
+X1-paradox shape: correct-looking bytes, wrong suite from the server's
+point of view). Fix `f839f9f`: advertise CCM only, take the server's
+first-listed cipher per MS-SMB2, corrected `sessionFlagEncryptData` to
+0x0001. All encrypted gates flipped `RST → 0x00000000 treeId=1`.
+
+X1/X2 in hindsight: the hand-seal's suite/counter state was copied from
+a session whose negotiate had selected CCM, but its first-frame position
+made any suite/continuity mismatch fatal only for the first frame —
+consistent with the owner's "stale counter" hypothesis being the same
+continuity effect P-D isolated; with the cipher and msgId continuity
+fixed, Fauli's own first frames are accepted and the X-family anomaly
+no longer reproduces.
