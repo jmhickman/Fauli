@@ -64,10 +64,18 @@ let ``CCM transform header keeps EncryptionAlgorithm=1 with an 11-byte nonce`` (
     | Error e -> Assert.Fail($"CCM round-trip failed: {e}")
 
 [<Fact>]
-let ``cipher selection prefers AES-128-GCM when the server lists it`` () =
+let ``cipher selection uses the server's first-listed cipher`` () =
+    // MS-SMB2: the server's ENCRYPTION_CAPABILITIES response carries the
+    // selected cipher(s); the client takes the first listed. A client-side
+    // GCM preference was falsified on the wire (the DC arms what the
+    // accepted reference client advertises - CCM - and re-preferencing GCM
+    // declares a cipher the server did not arm; lab 2026-12-21).
     let le16 (v : uint16) = System.BitConverter.GetBytes v
     let ctxData = Array.concat [ le16 2us; le16 cipherAes128Ccm; le16 cipherAes128Gcm ]
-    Assert.Equal(Some cipherAes128Gcm, firstCipherAt ctxData 0)
+    Assert.Equal(Some cipherAes128Ccm, firstCipherAt ctxData 0)
+
+    let gcmFirst = Array.concat [ le16 2us; le16 cipherAes128Gcm; le16 cipherAes128Ccm ]
+    Assert.Equal(Some cipherAes128Gcm, firstCipherAt gcmFirst 0)
 
     let onlyCcm = Array.concat [ le16 1us; le16 cipherAes128Ccm ]
     Assert.Equal(Some cipherAes128Ccm, firstCipherAt onlyCcm 0)
