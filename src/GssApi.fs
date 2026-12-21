@@ -474,6 +474,11 @@ let private locateApRepCipher (apRepBytes : byte array) : (int * byte array) opt
 
 ///
 /// EncryptionKey.keyvalue [1] — the raw key octets.
+///
+/// EncryptionKey keyvalue bytes. Variant C (owner ruling C: variants kept, no
+/// merge): a key that is not a SEQUENCE falls back to being treated as a raw
+/// OCTET STRING; no keytype is extracted. See Auth.extractSessionKeyBytes for
+/// the other variants.
 let private encryptionKeyValue (key : BerValue) : byte array option =
     match tryAsSequenceFields key with
     | None -> tryAsOctetString key

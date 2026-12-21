@@ -250,6 +250,9 @@ let private decodeLongLengthAt (buf : byte array) (pos : int) (lenFirst : int) :
 
 ///
 /// Decode BER length at a buffer offset. Returns (contentStart, contentLen, nextPos) or None.
+/// Deliberate strictness contract — kept separate from Parsing/TicketIngestion decoders
+/// by owner ruling (no merge): indefinite 0x80 rejected, long-form octet counts must be
+/// 1..4, truncated length bytes yield None. Wire holds only the shared encoder.
 let private decodeLengthAt (buf : byte array) (pos : int) : (int * int * int) option =
     match pos + 1 >= buf.Length with
     | true -> None

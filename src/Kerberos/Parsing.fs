@@ -123,6 +123,11 @@ let private parseLongLength (afterLenByte : ParserState) (numLenBytes : int) : R
     | Ok (lenBytes, afterLenBytes) -> (assembleLength lenBytes, afterLenBytes) |> Ok
 
 
+///
+/// Deliberate leniency contract — kept separate from the Ldap and TicketIngestion
+/// length decoders by owner ruling (no merge): indefinite 0x80 reads as length 0,
+/// octet counts 0..15 accepted, truncated length bytes report TruncatedInput.
+/// Wire holds only the shared encoder.
 let private parseLength (state : ParserState) : Result<int * ParserState, BerParseError> =
     match readByte state with
     | Error e -> e |> Error

@@ -116,7 +116,10 @@ let private isTgtServerName (serverName : string list) : bool =
 ///
 /// Parse an EncryptionKey from BER (RFC 4120 §7.5.1).
 /// [0] keytype (Int32), [1] keyvalue (OCTET STRING)
-/// 
+///
+/// Variant D (owner ruling C: variants kept, no merge): missing keytype yields
+/// None and an empty keyvalue is REJECTED — the Kerberos-side variants accept
+/// an empty key. See Auth.extractSessionKeyBytes for the other variants.
 let private parseEncryptionKey (v : BerValue) : Key option =
     match v with
     | BerSequence kf ->

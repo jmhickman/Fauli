@@ -443,7 +443,11 @@ let private checkPreAuthAsRep (asRep : byte array) : Result<BerValue, AuthError>
 
 
 ///
-/// Extract session key bytes from EncASRepPart.
+/// EncryptionKey-parse variant A (owner ruling C: variants kept, no merge):
+/// missing keytype falls back to the encEtype argument; an empty keyvalue is
+/// accepted. Variant B is Auth.extractServiceKey (no etype fallback), variant C
+/// is GssApi.encryptionKeyValue (raw-OCTET-STRING fallback), variant D is
+/// TicketIngestion.parseEncryptionKey (empty keyvalue rejected).
 let private extractSessionKeyBytes (encAsRepPart : BerValue) (encEtype : int) : Key option =
     let extractKeyBytesFromKf (kf : BerValue list) : byte array option =
         match contextAt kf 1 with
@@ -782,7 +786,10 @@ let internal buildTgsReq (tgtTicket : byte array) (sessionKey : Key) (spn : stri
 
 
 ///
-/// Extract the per-service session key from EncTGSRepPart.
+/// Extract the per-service session key from EncTGSRepPart. EncryptionKey-parse
+/// variant B (owner ruling C: variants kept, no merge): missing keytype yields
+/// None — no encEtype-style fallback; empty keyvalue accepted. See
+/// extractSessionKeyBytes for the other variants.
 let internal extractServiceKey
     (encTgsRepPart : BerValue)
     : Key option =
@@ -928,6 +935,10 @@ let authenticateWithPassword (kdcHost : string) (username : string) (password : 
 /// authenticators and caused the SMB acceptor to return KRB-ERROR / logon failure.
 /// 
 module private BerEncode =
+    // Deferred wire-visible fix (owner ruling): berLen truncates lengths >= 65536 to
+    // the low 16 bits (no 0x83 form), unlike Wire.derLength's minimal long form;
+    // divergence bites only at content >= 64KB. Not merged, not fixed — same posture
+    // as the ccache v4 double-enctype deferral; see refactor-plan §9 Stage 4 deferred list.
     let berLen (len : int) : byte array =
         match len with
         | n when n < 128 -> [| byte n |]
