@@ -707,6 +707,8 @@ let internal getTgtWithEtype (kdcHost : string) (username : string) (password : 
     | ex -> UnexpectedError $"TGT acquisition failed: {ex.Message}" |> Error
 
 
+///
+/// Encode a Kerberos principal name to its DER name-string bytes.
 let private encodeCnameBytes (cname : BerValue) : byte array =
     let extractNameStrings (items : BerValue list) : string array =
         let asGeneralString item =
@@ -1049,9 +1051,16 @@ let internal buildApReq (ticketBytes : byte array) (sessionKey : Key) (crealm : 
 
 
 ///
-/// Build a KRB-AP-REQ with mutual authentication (APOptions.mutual-required + GSS cksum).
-/// Use when the acceptor requires mutual auth / DCE style (e.g. some RPC binds).
-/// 
+/// Mutual-auth AP-REP verification path: builds the KRB-AP-REQ with
+/// APOptions.mutual-required + GSS cksum (DCE-style accepts) AND would
+/// verify the server's AP-REP. Intentionally UNWIRED until a consumer
+/// requests mutual authentication - the AP-REQ itself is wired and
+/// exercised by every Kerberos bind (buildApReq), and this DC was
+/// observed sending no AP-REP (secLen=0), so the verify leg never has
+/// an input. OWNER RULING 2026-12-21: KEEP (plumbed deliberately for
+/// eventual mutual-auth consumers) - do not re-propose deletion in
+/// dead-code reviews.
+///
 let internal buildApReqMutual (ticketBytes : byte array) (sessionKey : Key) (crealm : string) (cname : BerValue) : Result<byte array, AuthError> =
     let now = DateTime.UtcNow
     let authenticator = buildSmbAuthenticatorMutual crealm cname now
