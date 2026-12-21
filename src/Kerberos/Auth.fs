@@ -9,6 +9,7 @@ open Fauli.Domain
 open Fauli.Kerberos.Encoding
 open Fauli.Kerberos.Encryption
 open Fauli.Kerberos.Parsing
+open Fauli.Wire
 
 
 type internal TgtResult =
@@ -927,18 +928,6 @@ let authenticateWithPassword (kdcHost : string) (username : string) (password : 
 /// authenticators and caused the SMB acceptor to return KRB-ERROR / logon failure.
 /// 
 module private BerEncode =
-    let concatMany (arrays : byte array array) : byte array =
-        let result =
-            arrays |> Array.sumBy Array.length
-            |> Array.zeroCreate<byte>
-        let rec copyLoop idx offset =
-            match idx < arrays.Length with
-            | false -> ()
-            | true ->
-                Array.Copy(arrays.[idx], 0, result, offset, arrays.[idx].Length)
-                copyLoop (idx + 1) (offset + arrays.[idx].Length)
-        copyLoop 0 0
-        result
     let berLen (len : int) : byte array =
         match len with
         | n when n < 128 -> [| byte n |]
