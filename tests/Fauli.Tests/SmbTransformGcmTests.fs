@@ -1,9 +1,9 @@
 module Fauli.Tests.SmbTransformGcmTests
 
-// SMB 3.1.1 TRANSFORM_HEADER framing (MS-SMB2 2.2.41), overseer ruling
-// 2026-12-21 after the AD lab RST: the EncryptionAlgorithm field at offset
-// 42 must carry the negotiated CipherId (not a constant 1), the Flags field
-// at offset 40 must be 1, and AES-128-GCM frames use a 12-byte nonce.
+// SMB 3.1.1 TRANSFORM_HEADER framing (MS-SMB2 2.2.41). Offset 42 carries
+// FLAGS (SMB2_TF_FLAGS_ENCRYPTED = 1) for every suite - the earlier
+// "CipherId at 42" reading was an artifact of CCM's id equalling the
+// flag; Samba closes on any frame carrying 2 there (b90f65c, 2026-12-21).
 
 open Xunit
 
@@ -86,3 +86,32 @@ let ``cipher selection uses the server's first-listed cipher`` () =
 
     let empty = le16 0us
     Assert.Equal(None, firstCipherAt empty 0)
+
+[<Fact>]
+let ``AES-256-GCM suite is KDF- and seal-complete though unadvertised`` () =
+    // Audit for the owner ruling 2026-12-21: the AES-256 cipher ids are
+    // mapped, the 3.1.1 KDF derives 32-byte keys, and the GCM seal runs
+    // a full round-trip with them. What is NOT implemented is the
+    // negotiate-context ADVERTISEMENT (only ids 2/1 are offered), so a
+    // server can never select 3/4 today - documented gap, not faked.
+    let sessionKey = Array.init 16 byte // NTLM-sized session key
+    let preauth = Array.init 64 (fun i -> byte i)
+    let enc =
+        match
+            tryBuildEncryption SMB311 sessionKey cipherAes256Gcm (Some preauth) true
+        with
+        | Ok (Some e) -> e
+        | _ -> failwith "AES-256-GCM encryption context failed to build"
+    Assert.Equal(32, enc.EncryptionKey.Length)
+    Assert.Equal(32, enc.DecryptionKey.Length)
+
+    let msg = Array.init 100 byte
+    let pkt = encryptSmbMessage enc 7UL msg
+    Assert.Equal<byte>([| 0x01uy; 0x00uy |], pkt.[42 .. 43]) // FLAGS, not id 4
+    let peer =
+        { Cipher = Aes256Gcm
+          EncryptionKey = enc.DecryptionKey
+          DecryptionKey = enc.EncryptionKey }
+    match decryptSmbMessage peer pkt with
+    | Ok plain -> Assert.Equal<byte>(msg, plain)
+    | Error e -> Assert.Fail($"AES-256-GCM decrypt failed: {e}")
