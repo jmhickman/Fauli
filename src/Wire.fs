@@ -234,3 +234,23 @@ let decodeLength (policy : LengthPolicy) (data : byte array) (pos : int) : Resul
                     match pos + 1 + count > data.Length with
                     | true -> TruncatedLengthBytes |> Error
                     | false -> Ok(foldOctets (pos + 1) count, pos + 1 + count)
+
+
+///
+/// Computation expression for sequential fallible operations sharing one
+/// error channel inside a step body (refactor-plan §6): defined once here,
+/// used only below concept granularity, never at a pipeline call site.
+type internal ResultBuilder() =
+    member _.Bind(x : Result<'a, 'e>, f : 'a -> Result<'b, 'e>) : Result<'b, 'e> =
+        match x with
+        | Error e -> e |> Error
+        | Ok v -> f v
+
+    member _.Return(x : 'a) : Result<'a, 'e> = x |> Ok
+
+    member _.ReturnFrom(x : Result<'a, 'e>) : Result<'a, 'e> = x
+
+
+///
+/// The single permitted in-body sequencing mechanism (plan §6).
+let internal result = ResultBuilder()

@@ -39,14 +39,6 @@ type CcacheReader =
 
 
 ///
-/// After keyblock: skip timestamps, flags, addresses, authdata; return endtime + ticket + next reader.
-type private CredentialTail =
-    { reader : CcacheReader
-      endTimeTs : uint32
-      ticketBytes : byte array }
-
-
-///
 /// Parsed credential from a .ccache file.
 type CcacheCredential =
     { clientName : string list
@@ -517,122 +509,28 @@ let private ccacheSkipAuthData (count : int) (r : CcacheReader) : Result<CcacheR
     loop 0 r
 
 
-let private continueTail (read : CcacheReader -> Result<'a * CcacheReader, TicketParseError>) (update : CredentialTail -> 'a -> CcacheReader -> CredentialTail) (t : CredentialTail) : Result<CredentialTail, TicketParseError> =
-    match read t.reader with
-    | Error e -> e |> Error
-    | Ok (value, next) -> update t value next |> Ok
-
-
-let private skipAuthTime (t : CredentialTail) : Result<CredentialTail, TicketParseError> =
-    continueTail ccacheReadUint32 (fun cur _ next -> { cur with reader = next }) t
-
-
-let private skipStartTime (tail : Result<CredentialTail, TicketParseError>) : Result<CredentialTail, TicketParseError> =
-    match tail with
-    | Error e -> e |> Error
-    | Ok t -> continueTail ccacheReadUint32 (fun cur _ next -> { cur with reader = next }) t
-
-
-let private takeEndTime (tail : Result<CredentialTail, TicketParseError>) : Result<CredentialTail, TicketParseError> =
-    match tail with
-    | Error e -> e |> Error
-    | Ok t -> continueTail ccacheReadUint32 (fun cur ts next -> { cur with reader = next; endTimeTs = ts }) t
-
-
-let private skipRenewTill (tail : Result<CredentialTail, TicketParseError>) : Result<CredentialTail, TicketParseError> =
-    match tail with
-    | Error e -> e |> Error
-    | Ok t -> continueTail ccacheReadUint32 (fun cur _ next -> { cur with reader = next }) t
-
-
-let private skipIsSkey (tail : Result<CredentialTail, TicketParseError>) : Result<CredentialTail, TicketParseError> =
-    match tail with
-    | Error e -> e |> Error
-    | Ok t -> continueTail ccacheReadByte (fun cur _ next -> { cur with reader = next }) t
-
-
-let private skipTktFlags (tail : Result<CredentialTail, TicketParseError>) : Result<CredentialTail, TicketParseError> =
-    match tail with
-    | Error e -> e |> Error
-    | Ok t -> continueTail ccacheReadUint32 (fun cur _ next -> { cur with reader = next }) t
-
-
-let private addressesAfterCount (t : CredentialTail) (numAddr : uint32) (afterCount : CcacheReader) : Result<CredentialTail, TicketParseError> =
-    match ccacheSkipAddresses (int numAddr) afterCount with
-    | Error e -> e |> Error
-    | Ok next -> { t with reader = next } |> Ok
-
-
-let private addressCountOf (t : CredentialTail) : Result<CredentialTail, TicketParseError> =
-    match ccacheReadUint32 t.reader with
-    | Error e -> e |> Error
-    | Ok (numAddr, afterCount) -> addressesAfterCount t numAddr afterCount
-
-
-let private skipAddressList (tail : Result<CredentialTail, TicketParseError>) : Result<CredentialTail, TicketParseError> =
-    match tail with
-    | Error e -> e |> Error
-    | Ok t -> addressCountOf t
-
-
-let private authDataAfterCount (t : CredentialTail) (numAuthData : uint32) (afterCount : CcacheReader) : Result<CredentialTail, TicketParseError> =
-    match ccacheSkipAuthData (int numAuthData) afterCount with
-    | Error e -> e |> Error
-    | Ok next -> { t with reader = next } |> Ok
-
-
-let private authDataCountOf (t : CredentialTail) : Result<CredentialTail, TicketParseError> =
-    match ccacheReadUint32 t.reader with
-    | Error e -> e |> Error
-    | Ok (numAuthData, afterCount) -> authDataAfterCount t numAuthData afterCount
-
-
-let private skipAuthDataList (tail : Result<CredentialTail, TicketParseError>) : Result<CredentialTail, TicketParseError> =
-    match tail with
-    | Error e -> e |> Error
-    | Ok t -> authDataCountOf t
-
-
-let private takeTicketBytes (tail : Result<CredentialTail, TicketParseError>) : Result<CredentialTail, TicketParseError> =
-    match tail with
-    | Error e -> e |> Error
-    | Ok t -> continueTail ccacheReadCountedOctetString (fun cur bytes next -> { cur with reader = next; ticketBytes = bytes }) t
-
-
-let private skipSecondTicket (tail : Result<CredentialTail, TicketParseError>) : Result<CredentialTail, TicketParseError> =
-    match tail with
-    | Error e -> e |> Error
-    | Ok t -> continueTail ccacheReadCountedOctetString (fun cur _ next -> { cur with reader = next }) t
-
-
-let private startCredentialTail (r : CcacheReader) : Result<CredentialTail, TicketParseError> =
-    skipAuthTime
-        { reader = r
-          endTimeTs = 0u
-          ticketBytes = [||] }
-
-
-let private finishCredentialTail (tail : Result<CredentialTail, TicketParseError>) : Result<uint32 * byte array * CcacheReader, TicketParseError> =
-    match tail with
-    | Error e -> e |> Error
-    | Ok t -> (t.endTimeTs, t.ticketBytes, t.reader) |> Ok
-
-
+///
+/// Read the tail of one CREDENTIAL record (MIT ccache v4): auth-time,
+/// start-time, end-time, renew-till, is-skey, ticket flags, the address and
+/// auth-data lists, and the two ticket blobs. One step body: the sequence is
+/// the record layout, not twelve concepts. Returns end-time, the first ticket
+/// bytes, and the advanced reader.
 let private ccacheReadCredentialTail (r : CcacheReader) : Result<uint32 * byte array * CcacheReader, TicketParseError> =
-    r
-    |> startCredentialTail
-    |> skipStartTime
-    |> takeEndTime
-    |> skipRenewTill
-    |> skipIsSkey
-    |> skipTktFlags
-    |> skipAddressList
-    |> skipAuthDataList
-    |> takeTicketBytes
-    |> skipSecondTicket
-    |> finishCredentialTail
-
-
+    result {
+        let! _authTime, r = ccacheReadUint32 r
+        let! _startTime, r = ccacheReadUint32 r
+        let! endTimeTs, r = ccacheReadUint32 r
+        let! _renewTill, r = ccacheReadUint32 r
+        let! _isSkey, r = ccacheReadByte r
+        let! _ticketFlags, r = ccacheReadUint32 r
+        let! numAddr, r = ccacheReadUint32 r
+        let! r = ccacheSkipAddresses (int numAddr) r
+        let! numAuthData, r = ccacheReadUint32 r
+        let! r = ccacheSkipAuthData (int numAuthData) r
+        let! ticketBytes, r = ccacheReadCountedOctetString r
+        let! _secondTicket, r = ccacheReadCountedOctetString r
+        return (endTimeTs, ticketBytes, r)
+    }
 ///
 /// Skip an entire config credential (X-CACHECONF) without materializing it.
 let private skipConfigAfterKey (r3 : CcacheReader) : Result<CcacheReader, TicketParseError> =
