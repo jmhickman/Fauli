@@ -2,6 +2,7 @@ module internal Fauli.Kerberos.Parsing
 
 
 open System
+open Fauli.Wire
 
 
 type public BerTag = 
@@ -109,32 +110,15 @@ let private parseTag (state : ParserState) : Result<BerTag * ParserState, BerPar
     | Ok (tagByte, afterFirst) -> tagFromFirstByte tagByte afterFirst
 
 
-let private assembleLength (lenBytes : byte array) : int =
-    let rec loop idx acc =
-        match idx >= lenBytes.Length with
-        | true -> acc
-        | false -> loop (idx + 1) (acc <<< 8 ||| int lenBytes.[idx])
-    loop 0 0
-
-
-let private parseLongLength (afterLenByte : ParserState) (numLenBytes : int) : Result<int * ParserState, BerParseError> =
-    match readBytes afterLenByte numLenBytes with
-    | Error e -> e |> Error
-    | Ok (lenBytes, afterLenBytes) -> (assembleLength lenBytes, afterLenBytes) |> Ok
-
-
 ///
-/// Deliberate leniency contract — kept separate from the Ldap and TicketIngestion
-/// length decoders by owner ruling (no merge): indefinite 0x80 reads as length 0,
-/// octet counts 0..15 accepted, truncated length bytes report TruncatedInput.
-/// Wire holds only the shared encoder.
+/// Deliberate leniency contract — lenientBer policy (see Fauli.Wire):
+/// indefinite 0x80 reads as length 0, zero-octet long forms read as length 0,
+/// octet counts up to 15 accepted; truncation is the only failure and maps to
+/// the boundary-owned TruncatedInput channel.
 let private parseLength (state : ParserState) : Result<int * ParserState, BerParseError> =
-    match readByte state with
-    | Error e -> e |> Error
-    | Ok (lenByte, afterLenByte) ->
-        match lenByte &&& 0x80uy = 0uy with
-        | true -> (int lenByte, afterLenByte) |> Ok
-        | false -> parseLongLength afterLenByte (int (lenByte &&& 0x0Fuy))
+    match decodeLength lenientBer state.data state.pos with
+    | Ok (length, contentStart) -> (length, { state with pos = contentStart }) |> Ok
+    | Error _ -> TruncatedInput |> Error
 
 
 let private parseTlvValue (tag : BerTag) (afterLength : ParserState) (len : int) : Result<BerTag * byte array * ParserState, BerParseError> =

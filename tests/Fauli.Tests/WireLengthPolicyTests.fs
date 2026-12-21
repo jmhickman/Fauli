@@ -4,6 +4,7 @@ open System
 open Xunit
 
 open Fauli.Wire
+open Fauli.Kerberos.Parsing
 
 
 // ============================================================================
@@ -74,3 +75,42 @@ let ``decodeLength under lenientBer matches the pinned acceptance set`` () =
 let ``decodeLength under strictDer matches the pinned acceptance set`` () =
     for name, buffer, _, strictExpectation in matrix do
         check name buffer strictDer strictExpectation
+
+
+// ============================================================================
+// Adapter pins: each parser must accept exactly its historical set.
+// ============================================================================
+
+let private octsTlv (lenBytes: byte list) (contentLen: int) : byte array =
+    Array.append
+        (Array.ofList ((byte 0x04) :: lenBytes))
+        (Array.zeroCreate contentLen)
+
+
+[<Fact>]
+let ``Parsing adapter accepts exactly the lenientBer acceptance set`` () =
+    let acceptedRows: (byte list * int) list =
+        [
+            ([ 0x7Fuy ], 127)
+            ([ 0x80uy ], 0)
+            ([ 0x90uy ], 0)
+            ([ 0x81uy; 0x05uy ], 5)
+            ([ 0x82uy; 0x01uy; 0x00uy ], 256)
+            ([ 0x83uy; 0x01uy; 0x00uy; 0x00uy ], 65536)
+            ([ 0x85uy; 0x00uy; 0x00uy; 0x00uy; 0x05uy; 0x2Auy ], 1322)
+        ]
+    for lenBytes, contentLen in acceptedRows do
+        match parseBer (octsTlv lenBytes contentLen) with
+        | BerOctetString content -> Assert.Equal(contentLen, content.Length)
+        | other -> Assert.Fail($"length {lenBytes} should be accepted, got {other}")
+
+    let rejectedBuffers: byte list list =
+        [
+            [ 0x04uy; 0x83uy; 0x01uy; 0x02uy ]
+            [ 0x04uy; 0x81uy ]
+            [ 0x04uy ]
+        ]
+    for buffer in rejectedBuffers do
+        match parseBer (Array.ofList buffer) with
+        | BerRaw _ -> ()
+        | other -> Assert.Fail($"buffer {buffer} should be rejected, got {other}")
