@@ -403,7 +403,7 @@ let internal gateAdminControl (sess : SmbSession) : unit =
                             | Error er -> sprintf "ccm-probe: derive failed %A" er
                         | _ -> "ccm-probe: fresh session setup failed"
                     gate gateName "STATUS_SUCCESS on some variant"
-                        (sprintf "plain: %s; encrypted/gcm: exception %s; %s" plainLog e.Message ccmProbe) false
+                        (sprintf "plain: %s; encrypted/negotiated: exception %s; %s" plainLog e.Message ccmProbe) false
             | None ->
                 gate gateName "STATUS_SUCCESS on some variant" (sprintf "plain: %s; no encryption context on fresh session" plainLog) false
         | _ -> gate gateName "STATUS_SUCCESS on some variant" (sprintf "plain: %s; fresh session setup failed" plainLog) false
@@ -447,10 +447,10 @@ let internal gateShareRead (discovered : string array) (sess : SmbSession) =
                                     try
                                         let st2, tid2, _ =
                                             treeConnectEx s3 s3.NextMessageId hostStr share 2 None
-                                        sprintf "gcm:0x%08X treeId=%u" st2 tid2
-                                    with e -> sprintf "gcm:RST"
-                                | Error er -> sprintf "gcm:%A" er
-                                | _ -> "gcm:no-session"
+                                        sprintf "negotiated:0x%08X treeId=%u" st2 tid2
+                                    with e -> sprintf "negotiated:RST"
+                                | Error er -> sprintf "negotiated:%A" er
+                                | _ -> "negotiated:no-session"
                             // Fresh session for CCM: the GCM probe may have
                             // RST the socket.
                             let ccm =
@@ -469,10 +469,10 @@ let internal gateShareRead (discovered : string array) (sess : SmbSession) =
                                         try
                                             let st3, tid3, _ =
                                                 treeConnectEx s2 s2.NextMessageId hostStr share 2 (Some cc)
-                                            sprintf "ccm:0x%08X treeId=%u" st3 tid3
-                                        with e -> sprintf "ccm:RST"
-                                    | Error er -> sprintf "ccm:derive %A" er
-                                | _ -> "ccm:no-session"
+                                            sprintf "ccm-override:0x%08X treeId=%u" st3 tid3
+                                        with e -> sprintf "ccm-override:RST"
+                                    | Error er -> sprintf "ccm-override:derive %A" er
+                                    | _ -> "ccm-override:no-session"
                             sprintf "%s; %s" gcm ccm
                         | None -> "no-context"
                     gate gateName "STATUS_SUCCESS (0x00000000)"
