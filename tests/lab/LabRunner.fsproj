@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net9.0</TargetFramework>
+    <!-- AssemblyName matches InternalsVisibleTo so the lab harness can drive
+         internal handlers (handleLdap/handleSmb) and the negotiate encoder
+         exactly as the solver does, without touching production code. -->
+    <AssemblyName>Fauli.Tests</AssemblyName>
+    <RootNamespace>LabRunner</RootNamespace>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="Program.fs" />
+    <ProjectReference Include="/root/Fauli/Fauli.fsproj" />
+  </ItemGroup>
+</Project>
