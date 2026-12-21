@@ -92,24 +92,6 @@ let private berTag (tagByte : byte) (tagNumber : int) : BerTag =
       tagNumber = tagNumber }
 
 
-let private attachLongTagNumber (tagByte : byte) (afterFirst : ParserState) : Result<BerTag * ParserState, BerParseError> =
-    match parseLongTagNumber afterFirst with
-    | Error e -> e |> Error
-    | Ok (tagNumber, afterTag) -> (berTag tagByte tagNumber, afterTag) |> Ok
-
-
-let private tagFromFirstByte (tagByte : byte) (afterFirst : ParserState) : Result<BerTag * ParserState, BerParseError> =
-    match shortFormTagNumber tagByte with
-    | Some n -> (berTag tagByte n, afterFirst) |> Ok
-    | None -> attachLongTagNumber tagByte afterFirst
-
-
-let private parseTag (state : ParserState) : Result<BerTag * ParserState, BerParseError> =
-    match readByte state with
-    | Error e -> e |> Error
-    | Ok (tagByte, afterFirst) -> tagFromFirstByte tagByte afterFirst
-
-
 ///
 /// Deliberate leniency contract — lenientBer policy (see Fauli.Wire):
 /// indefinite 0x80 reads as length 0, zero-octet long forms read as length 0,
@@ -121,22 +103,33 @@ let private parseLength (state : ParserState) : Result<int * ParserState, BerPar
     | Error _ -> TruncatedInput |> Error
 
 
-let private parseTlvValue (tag : BerTag) (afterLength : ParserState) (len : int) : Result<BerTag * byte array * ParserState, BerParseError> =
-    match readBytes afterLength len with
-    | Error e -> e |> Error
-    | Ok (value, afterValue) -> (tag, value, afterValue) |> Ok
+///
+/// Parse the TLV identifier (X.690 §8.1): one byte plus short- or long-form
+/// tag number. Consumed standalone by applicationTag and by parseTlv.
+let private parseTag (state : ParserState) : Result<BerTag * ParserState, BerParseError> =
+    result {
+        let! tagByte, afterFirst = readByte state
+        return!
+            match shortFormTagNumber tagByte with
+            | Some n -> (berTag tagByte n, afterFirst) |> Ok
+            | None ->
+                result {
+                    let! tagNumber, afterLong = parseLongTagNumber afterFirst
+                    return (berTag tagByte tagNumber, afterLong)
+                }
+    }
 
 
-let private parseTlvAfterTag (tag : BerTag) (afterTag : ParserState) : Result<BerTag * byte array * ParserState, BerParseError> =
-    match parseLength afterTag with
-    | Error e -> e |> Error
-    | Ok (len, afterLength) -> parseTlvValue tag afterLength len
-
-
+///
+/// Parse one TLV (X.690 §8.1–8.2): identifier, length, and value bytes,
+/// threading the parser position through one body.
 let private parseTlv (state : ParserState) : Result<BerTag * byte array * ParserState, BerParseError> =
-    match parseTag state with
-    | Error e -> e |> Error
-    | Ok (tag, afterTag) -> parseTlvAfterTag tag afterTag
+    result {
+        let! tag, afterTag = parseTag state
+        let! len, afterLength = parseLength afterTag
+        let! value, afterValue = readBytes afterLength len
+        return (tag, value, afterValue)
+    }
 
 
 ///
