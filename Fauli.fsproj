@@ -31,6 +31,7 @@
   <ItemGroup>
     <Compile Include="src/AssemblyInfo.fs" />
     <Compile Include="src/Constants.fs" />
+    <Compile Include="src/Wire.fs" />
     <Compile Include="src/Domain.fs" />
     <Compile Include="src/MethodSelection.fs" />
     <Compile Include="src/ServiceDiscovery.fs" />
