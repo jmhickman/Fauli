@@ -2,17 +2,10 @@ module internal Fauli.Smb.Encryption
 
 
 open System
-
-
 open System.Security.Cryptography
-
-
 open System.Text
 
-
 open Fauli.Domain
-
-
 open Fauli.Smb.Signing
 
 

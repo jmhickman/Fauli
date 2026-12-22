@@ -2,26 +2,13 @@ module internal Fauli.Kerberos.Auth
 
 
 open System
-
-
 open System.Net.Sockets
-
-
 open System.Text
 
-
 open Fauli.Domain
-
-
 open Fauli.Kerberos.Encoding
-
-
 open Fauli.Kerberos.Encryption
-
-
 open Fauli.Kerberos.Parsing
-
-
 open Fauli.Wire
 
 

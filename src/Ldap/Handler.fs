@@ -1,47 +1,20 @@
 module internal Fauli.Ldap.Handler
 
 open System
-
-
 open System.IO
-
-
 open System.Net.Security
-
-
 open System.Net.Sockets
-
-
 open System.Security.Authentication
-
-
 open System.Text
 
-
 open Fauli.Domain
-
-
 open Fauli.Kerberos.Auth
-
-
 open Fauli.Kerberos.Encoding
-
-
 open Fauli.GssApi
-
-
 open Fauli.Ntlm.Auth
-
-
 open Fauli.Ntlm.Crypto
-
-
 open Fauli.Ntlm.Encoding
-
-
 open Fauli.Ntlm.Spnego
-
-
 open Fauli.Wire
 
 

@@ -2,38 +2,17 @@ module internal Fauli.Smb.Handler
 
 
 open System
-
-
 open System.Net.Sockets
 
-
 open Fauli.Domain
-
-
 open Fauli.Kerberos.Auth
-
-
 open Fauli.GssApi
-
-
 open Fauli.Ntlm.Auth
-
-
 open Fauli.Ntlm.Encoding
-
-
 open Fauli.Ntlm.Crypto
-
-
 open Fauli.Ntlm.Spnego
-
-
 open Fauli.Smb.Signing
-
-
 open Fauli.Smb.Encryption
-
-
 open Fauli.Wire
 
 

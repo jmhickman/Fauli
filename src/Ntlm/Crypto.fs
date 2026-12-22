@@ -2,20 +2,11 @@ module internal Fauli.Ntlm.Crypto
 
 
 open System
-
-
 open System.Security.Cryptography
-
-
 open System.Text
 
-
 open Fauli.Kerberos.Encryption
-
-
 open Fauli.Ntlm.Encoding
-
-
 open Fauli.Wire
 
 

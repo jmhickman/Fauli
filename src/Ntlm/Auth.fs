@@ -3,10 +3,7 @@ module internal Fauli.Ntlm.Auth
 
 open System
 
-
 open Fauli.Ntlm.Encoding
-
-
 open Fauli.Ntlm.Crypto
 
 

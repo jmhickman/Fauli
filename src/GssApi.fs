@@ -3,19 +3,10 @@ module internal Fauli.GssApi
 
 open System
 
-
 open Fauli.Wire
-
-
 open Fauli.Kerberos.Auth
-
-
 open Fauli.Kerberos.Encryption
-
-
 open Fauli.Kerberos.Parsing
-
-
 open Fauli.Constants
 
 

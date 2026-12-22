@@ -218,17 +218,17 @@ let decodeLength (policy : LengthPolicy) (data : byte array) (pos : int) : Resul
             | false -> loop (p + 1) stop (acc <<< 8 ||| int data.[p])
         loop start (start + count) 0
 
+
     ///
     /// Short-form definite length: high bit clear means the byte is the length.
-    ///
     let shortForm (lenFirst : int) : Result<int * int, LengthError> option =
         match lenFirst < 128 with
         | true -> Ok(lenFirst, pos + 1) |> Some
         | false -> None
 
+
     ///
     /// The 0x80 indefinite marker: the policy decides accept-as-zero or reject.
-    ///
     let indefinite (lenFirst : int) : Result<int * int, LengthError> option =
         match lenFirst = 0x80 with
         | true ->
@@ -236,6 +236,7 @@ let decodeLength (policy : LengthPolicy) (data : byte array) (pos : int) : Resul
             | AcceptAsZero -> Ok(0, pos + 1) |> Some
             | Reject -> IndefiniteRejected |> Error |> Some
         | false -> None
+
 
     ///
     /// Long form: zero-octet and octet-count caps from the policy, then the

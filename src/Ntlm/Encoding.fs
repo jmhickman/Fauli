@@ -2,14 +2,9 @@ module internal Fauli.Ntlm.Encoding
 
 
 open System
-
-
 open System.Text
 
-
 open Fauli.Domain
-
-
 open Fauli.Wire
 
 

@@ -10,19 +10,10 @@ module internal Fauli.Ntlm.Spnego
 
 open System
 
-
 open Fauli.Domain
-
-
 open Fauli.GssApi
-
-
 open Fauli.Ntlm.Auth
-
-
 open Fauli.Ntlm.Crypto
-
-
 open Fauli.Ntlm.Encoding
 
 
@@ -132,12 +123,7 @@ let buildType1 (policy : NtlmSpnegoPolicy) (creds : NtlmSpnegoCreds) : byte arra
 /// out. Decodes the challenge, computes the NetNTLMv2 response, builds the
 /// Type3 with the transport's flag-selection rule and wraps it.
 ///
-let completeType3
-    (policy : NtlmSpnegoPolicy)
-    (creds : NtlmSpnegoCreds)
-    (type1 : byte array)
-    (type2Result : Result<byte array, AuthError>)
-    : Result<NtlmType3, AuthError> =
+let completeType3 (policy : NtlmSpnegoPolicy) (creds : NtlmSpnegoCreds) (type1 : byte array) (type2Result : Result<byte array, AuthError>) : Result<NtlmType3, AuthError> =
     match type2Result with
     | Error e -> e |> Error
     | Ok type2Bytes ->

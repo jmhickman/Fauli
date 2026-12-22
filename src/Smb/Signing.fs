@@ -2,13 +2,8 @@ module internal Fauli.Smb.Signing
 
 
 open System
-
-
 open System.Security.Cryptography
-
-
 open System.Text
-
 
 open Fauli.Domain
 
@@ -190,11 +185,7 @@ let aesCmac (key : byte array) (message : byte array) : byte array =
 ///   SMB3.1.1: KDF_CounterMode(sessionKey, "SMBSigningKey\0", preauthHash, 128)
 /// Returns Some 16-byte signing key for SMB3.x, None for SMB2.1/SMB2.02.
 ///
-let deriveSigningKey
-        (dialect : Dialect)
-        (sessionKey : byte array)
-        (preauthHash : byte array option)
-        : Result<byte array option, AuthError> =
+let deriveSigningKey (dialect : Dialect) (sessionKey : byte array) (preauthHash : byte array option) : Result<byte array option, AuthError> = 
     match dialect with
     | SMB202 | SMB21 ->
         None |> Ok
@@ -225,12 +216,7 @@ let deriveSigningKey
 /// SMB2.1 / SMB2.02: HMAC-SHA256(sessionKey, message)[0..15]
 /// SMB3.x: AES-CMAC(signingKey, message)[0..15]
 ///
-let computeSignature
-        (dialect : Dialect)
-        (sessionKey : byte array)
-        (signingKey : byte array option)
-        (message : byte array)
-        : byte array =
+let computeSignature (dialect : Dialect) (sessionKey : byte array) (signingKey : byte array option) (message : byte array) : byte array =
     match dialect with
     | SMB202 | SMB21 ->
         use hmac = new HMACSHA256(sessionKey)

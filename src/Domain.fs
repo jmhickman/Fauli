@@ -48,6 +48,7 @@ open System.Security.Cryptography.X509Certificates
 /// <item><term>ProtocolAuthenticationRejected</term><description>The server rejected the authentication exchange.</description></item>
 /// <item><term>UnexpectedError</term><description>Carries a string detail for conditions outside the modeled failures.</description></item>
 /// </list>
+/// 
 type AuthError =
     | NoSuitableAuthMethod
     | UnsupportedConnectionType
@@ -105,6 +106,7 @@ type internal SpnPrefix =
 /// <item><term>MAC</term><description>MAC token; requests are MAC-authenticated.</description></item>
 /// <item><term>TokenOther</term><description>A token type string the server sent that is not modeled.</description></item>
 /// </list>
+/// 
 type TokenType =
     | Bearer
     | MAC
@@ -116,6 +118,7 @@ type TokenType =
 /// <list type="bullet">
 /// <item><term>Scope</term><description>The scope string as sent to the token endpoint.</description></item>
 /// </list>
+/// 
 type Scope = Scope of string
 
 
@@ -124,6 +127,7 @@ type Scope = Scope of string
 /// <list type="bullet">
 /// <item><term>RefreshToken</term><description>The opaque refresh-token string from the token endpoint.</description></item>
 /// </list>
+/// 
 type RefreshToken = RefreshToken of string
 
 
@@ -139,6 +143,7 @@ type RefreshToken = RefreshToken of string
 /// <item><term>GovernmentIdOfNonUnionCitizen</term><description>Government-issued physical ID authentication.</description></item>
 /// <item><term>SamlOther</term><description>An authentication-class string the assertion carries that is not modeled.</description></item>
 /// </list>
+/// 
 type SamlAuthnContext =
     | Password
     | X509Certificate
@@ -155,6 +160,7 @@ type SamlAuthnContext =
 /// <list type="bullet">
 /// <item><term>SamlAssertion</term><description>The assertion XML after signature and time-window validation.</description></item>
 /// </list>
+/// 
 type SamlAssertion = SamlAssertion of string
 
 
@@ -163,6 +169,7 @@ type SamlAssertion = SamlAssertion of string
 /// <list type="bullet">
 /// <item><term>SessionId</term><description>The identifier the protocol assigned to the established session.</description></item>
 /// </list>
+/// 
 type SessionId = SessionId of string
 
 
@@ -171,6 +178,7 @@ type SessionId = SessionId of string
 /// <list type="bullet">
 /// <item><term>PrivateKey</term><description>Key handle or key object paired with the client certificate.</description></item>
 /// </list>
+/// 
 type PrivateKey = PrivateKey of obj
 
 
@@ -196,6 +204,7 @@ type internal ServiceTicket = ServiceTicket of byte array
 /// <list type="bullet">
 /// <item><term>DomainName</term><description>The domain or realm name string.</description></item>
 /// </list>
+/// 
 type DomainName = DomainName of string
 
 
@@ -217,6 +226,7 @@ type internal NtlmAuthResponse = NtlmAuthResponse of byte array
 /// <item><term>LdapPlain</term><description>TCP 389, no transport encryption.</description></item>
 /// <item><term>LdapTls</term><description>TCP 636, LDAP over TLS (implicit).</description></item>
 /// </list>
+/// 
 type LdapTransport =
     | LdapPlain
     | LdapTls
@@ -229,6 +239,7 @@ type LdapTransport =
 /// <item><term>followReferrals</term><description>Follow referral references returned by the server.</description></item>
 /// <item><term>connectTimeout</term><description>TCP connect timeout in milliseconds.</description></item>
 /// </list>
+/// 
 type LdapConnectionConfig =
     { transport : LdapTransport
       followReferrals : bool
@@ -256,6 +267,7 @@ module internal LdapConnectionConfig =
 /// <item><term>RPC</term><description>DCE/RPC endpoint mapping.</description></item>
 /// <item><term>Exchange</term><description>Microsoft Exchange endpoints.</description></item>
 /// </list>
+/// 
 type ConnectionType =
     | SMB
     | Ldap of LdapConnectionConfig
@@ -277,6 +289,7 @@ type ConnectionType =
 /// <item><term>Aes256Ccm</term><description>AES-256 in CCM mode (SMB 3.1.1).</description></item>
 /// <item><term>Aes256Gcm</term><description>AES-256 in GCM mode (SMB 3.1.1).</description></item>
 /// </list>
+/// 
 type SmbCipher =
     | Aes128Ccm
     | Aes128Gcm
@@ -291,6 +304,7 @@ type SmbCipher =
 /// <item><term>EncryptionKey</term><description>Key sealing outbound messages on this channel.</description></item>
 /// <item><term>DecryptionKey</term><description>Key opening inbound messages on this channel.</description></item>
 /// </list>
+/// 
 type SmbEncryption =
     { Cipher : SmbCipher
       EncryptionKey : byte array
@@ -518,6 +532,7 @@ module internal KerberosRealm =
 /// <list type="bullet">
 /// <item><term>ValidatedCertificate</term><description>The certificate after key-usage and chain checks.</description></item>
 /// </list>
+/// 
 type ValidatedCertificate = private ValidatedCertificate of X509Certificate2
 
 
@@ -535,6 +550,7 @@ module internal ValidatedCertificate =
 /// <item><term>userName</term><description>The account name in any AD-accepted format.</description></item>
 /// <item><term>password</term><description>The account's plaintext password.</description></item>
 /// </list>
+/// 
 type UserNamePassword =
     { userName : UserName
       password : Password }
@@ -552,6 +568,7 @@ module UserNamePassword =
 /// <item><term>certificate</term><description>The validated client certificate.</description></item>
 /// <item><term>privateKey</term><description>The key that signs the TLS/Smartcard-logon handshake.</description></item>
 /// </list>
+/// 
 type CertificateCredential =
     { certificate : ValidatedCertificate
       privateKey : PrivateKey }
@@ -572,6 +589,7 @@ module internal CertificateCredential =
 /// <item><term>refreshToken</term><description>Refresh token when the issuer provided one.</description></item>
 /// <item><term>expiresAt</term><description>When the token stops being accepted.</description></item>
 /// </list>
+/// 
 type OAuthAccessToken =
     { accessToken : string
       tokenType : TokenType
@@ -588,6 +606,7 @@ type OAuthAccessToken =
 /// <item><term>tokenEndpoint</term><description>URL that issues tokens for this client.</description></item>
 /// <item><term>requestedScopes</term><description>Scopes to request at the token endpoint.</description></item>
 /// </list>
+/// 
 type OAuthClientCredentials =
     { clientId : string
       clientSecret : string
@@ -605,6 +624,7 @@ type OAuthClientCredentials =
 /// <item><term>tokenEndpoint</term><description>URL that issues tokens for this client.</description></item>
 /// <item><term>requestedScopes</term><description>Scopes to request at the token endpoint.</description></item>
 /// </list>
+/// 
 type OAuthResourceOwnerPassword =
     { userName : UserName
       password : Password
@@ -621,6 +641,7 @@ type OAuthResourceOwnerPassword =
 /// <item><term>ClientCredentials</term><description>Obtain a token via the client-credentials grant.</description></item>
 /// <item><term>ResourceOwnerPassword</term><description>Obtain a token via the resource-owner-password grant.</description></item>
 /// </list>
+/// 
 type OAuthCredential =
     | AccessToken of OAuthAccessToken
     | ClientCredentials of OAuthClientCredentials
@@ -634,6 +655,7 @@ type OAuthCredential =
 /// <item><term>authnContext</term><description>How the user was authenticated at the IdP.</description></item>
 /// <item><term>expiresAt</term><description>When the assertion stops being acceptable.</description></item>
 /// </list>
+/// 
 type SAMLCredential =
     { assertion : SamlAssertion
       authnContext : SamlAuthnContext
@@ -662,6 +684,7 @@ module internal SAMLCredential =
 /// <item><term>SamlCred</term><description>A SAML assertion presented to the service.</description></item>
 /// <item><term>NoCredential</term><description>Anonymous; no credential material to present.</description></item>
 /// </list>
+/// 
 type Credential =
     | UserPassword of UserNamePassword
     | KerberosKirbi of Kirbi
@@ -727,6 +750,7 @@ module AuthenticationRequest =
 /// <item><term>SAML</term><description>Assertion authentication against a service endpoint.</description></item>
 /// <item><term>Anonymous</term><description>No credential presented.</description></item>
 /// </list>
+/// 
 type AuthenticationMethod =
     | Kerberos
     | NetNTLMv2
@@ -810,6 +834,7 @@ type internal ProtocolHandlerParams =
 /// <item><term>sessionId</term><description>The protocol-level session identifier, when the protocol has one.</description></item>
 /// <item><term>domain</term><description>The domain or realm the account resolved in.</description></item>
 /// </list>
+/// 
 type SessionInfo =
     { authenticatedAs : UserName option
       expiresAt : DateTimeOffset option
