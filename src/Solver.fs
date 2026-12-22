@@ -308,7 +308,7 @@ let private continueAfterParams (request : AuthenticationRequest) (paramsResult 
 /// Viable methods are the intersection of what the credential can do and what the protocol accepts,
 /// in credential priority order. For password creds against SMB/LDAP that is typically
 /// <c>Kerberos</c> then <c>NetNTLMv2</c>. Empty intersection → <c>NoSuitableAuthMethod</c>
-/// (e.g. <c>NoCredential</c> on SMB when Anonymous is filtered out by selection rules).///
+/// (e.g. <c>NoCredential</c> on SMB when Anonymous is filtered out by selection rules).
 /// <para><b>Realm and domain resolution</b></para>
 /// Kerberos realm and NTLM domain are resolved credential-first:
 /// <list type="number">
