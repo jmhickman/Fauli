@@ -20,7 +20,6 @@ open Fauli.Wire
 
 ///
 /// Result of parsing an LDAP BindResponse. Internal (testable) wire parse product.
-///
 type internal LdapBindResult =
     { resultCode : int
       matchedDN : string
@@ -30,7 +29,6 @@ type internal LdapBindResult =
 
 ///
 /// LDAP resultCode values we care about (RFC 4511 §4.1.9).
-///
 let private ldapSuccess = 0
 
 
@@ -39,7 +37,6 @@ let private ldapSaslBindInProgress = 14
 
 ///
 /// SASL mechanism name for SPNEGO over LDAP (RFC 4178 / MS-ADTS).
-///
 let private saslMechanismGssSpnego = "GSS-SPNEGO"
 
 
@@ -80,7 +77,6 @@ let private sendLdapRequest (stream : Stream) (message : byte array) : Result<un
 
 ///
 /// Read one stream byte as Option (None = EOF).
-///
 let private tryReadByte (stream : Stream) : int option =
     match stream.ReadByte() with
     | b when b < 0 -> None
@@ -89,7 +85,6 @@ let private tryReadByte (stream : Stream) : int option =
 
 ///
 /// Fold big-endian length octets into an integer.
-///
 let private foldBigEndianLength (bytes : byte array) : int =
     bytes
     |> Array.fold (fun acc b -> acc <<< 8 ||| int b) 0
@@ -97,7 +92,6 @@ let private foldBigEndianLength (bytes : byte array) : int =
 
 ///
 /// Fill a buffer from the stream; false on EOF before complete.
-///
 let private tryFillBuffer (stream : Stream) (buffer : byte array) : bool =
     let rec loop off rem =
         match rem <= 0 with
@@ -111,7 +105,6 @@ let private tryFillBuffer (stream : Stream) (buffer : byte array) : bool =
 
 ///
 /// Short-form length: high bit clear, value is the content length ([X.690] §8.1.3.4).
-///
 let private isShortForm (lenFirst : int) : bool =
     lenFirst &&& 0x80 = 0
 
@@ -144,14 +137,12 @@ let private decodeBerLengthPrefix (stream : Stream) (lenFirst : int) : (byte arr
 
 ///
 /// Assemble tag + length prefix + content into one BER TLV buffer.
-///
 let private assembleBerMessage (tag : int) (lengthPrefix : byte array) (content : byte array) : byte array =
     Array.concat [| [| byte tag |]; lengthPrefix; content |]
 
 
 ///
 /// Read one stream byte as Result (EOF = ProtocolConnectionFailed).
-///
 let private readByteOrFail (stream : Stream) : Result<int, AuthError> =
     match tryReadByte stream with
     | None -> ProtocolConnectionFailed |> Error
@@ -160,7 +151,6 @@ let private readByteOrFail (stream : Stream) : Result<int, AuthError> =
 
 ///
 /// Decode a definite BER length prefix from the stream as a Result.
-///
 let private readBerLength (stream : Stream) : Result<byte array * int, AuthError> =
     match readByteOrFail stream with
     | Error e -> e |> Error
@@ -173,7 +163,6 @@ let private readBerLength (stream : Stream) : Result<byte array * int, AuthError
 
 ///
 /// Read exactly len content bytes from the stream as a Result.
-///
 let private readContentOrFail (stream : Stream) (len : int) : Result<byte array, AuthError> =
     let content = Array.zeroCreate<byte> len
     match tryFillBuffer stream content with
@@ -183,7 +172,6 @@ let private readContentOrFail (stream : Stream) (len : int) : Result<byte array,
 
 ///
 /// Read one complete BER TLV from the stream (tag + length octets + content).
-///
 let private receiveLdapMessage (stream : Stream) : Result<byte array, AuthError> =
     try
         match readByteOrFail stream with
@@ -205,7 +193,6 @@ let private decodeUtf8 (bytes : byte array) : string =
 
 ///
 /// ENUMERATED / INTEGER value from a small BER content buffer.
-///
 let private decodeSmallInt (bytes : byte array) : int option =
     match bytes.Length with
     | 0 -> None
@@ -227,7 +214,6 @@ let private decodeLengthAt (buf : byte array) (pos : int) : (int * int * int) op
 
 ///
 /// Walk raw TLVs so ENUMERATED (0x0A) is not lost as BerRaw without a code path.
-///
 let private readTlv (buf : byte array) (pos : int) : (byte * byte array * int) option =
     match pos >= buf.Length with
     | true -> None
@@ -250,7 +236,6 @@ let private collectTlvs (buf : byte array) (pos : int) : (byte * byte array) lis
 
 ///
 /// Prefer APPLICATION 1 (BindResponse = 0x61) content; fall back to top SEQUENCE body.
-///
 let private extractBindBody (top : (byte * byte array) list) (data : byte array) : byte array =
     let fromNestedSequence content =
         collectTlvs content 0
@@ -300,7 +285,6 @@ let private nthStringOrEmpty (strings : string list) (index : int) : string =
 
 ///
 /// Unwrap serverSaslCreds [7] IMPLICIT OCTET STRING — primitive (0x87) or constructed (0xA7).
-///
 let private pickServerSaslCreds (fields : (byte * byte array) list) : byte array option =
     fields
     |> List.tryPick (fun (tag, content) ->
@@ -336,7 +320,6 @@ let internal parseBindResponse (data : byte array) : Result<LdapBindResult, Auth
 
 ///
 /// Continue after a successful send into receive + parse.
-///
 let private receiveAndParseBind (stream : Stream) (sendResult : Result<unit, AuthError>) : Result<LdapBindResult, AuthError> =
     match sendResult with
     | Error e -> e |> Error
@@ -373,7 +356,6 @@ let private buildKerberosSpnegoToken (authParams : KerberosTicketParams) : Resul
 
 ///
 /// Map a Kerberos bind response onto session success or rejection.
-///
 let private sessionFromKerberosBind (stream : Stream) (bindResult : Result<LdapBindResult, AuthError>) : Result<LdapSession, AuthError> =
     match bindResult with
     | Error e -> e |> Error
@@ -421,7 +403,6 @@ let internal ldapNtlmSpnegoPolicy : NtlmSpnegoPolicy =
 
 ///
 /// Require saslBindInProgress + serverSaslCreds on leg 1.
-///
 let private requireSaslInProgress (leg1 : Result<LdapBindResult, AuthError>) : Result<byte array, AuthError> =
     match leg1 with
     | Error e -> e |> Error
@@ -498,7 +479,6 @@ let private dispatchSaslBind (stream : Stream) (authParams : ProtocolHandlerPara
 
 ///
 /// Own the stream on success; dispose on failure so sockets do not leak.
-///
 let private retainStreamOnSuccess (stream : Stream) (bindResult : Result<LdapSession, AuthError>) : Result<LdapSession, AuthError> =
     match bindResult with
     | Ok session -> session |> Ok
@@ -509,7 +489,6 @@ let private retainStreamOnSuccess (stream : Stream) (bindResult : Result<LdapSes
 
 ///
 /// Map a TLS handshake exception onto an AuthError.
-///
 let private mapTlsException (ex : exn) : AuthError =
     match ex with
     | :? AuthenticationException -> ProtocolHandshakeFailed
@@ -617,7 +596,6 @@ let private openLdapConnection (host : Host) (config : LdapConnectionConfig) : R
 
 ///
 /// Named step: wrap a bound session into the authenticated response.
-///
 let private wrapLdapResponse (authParams : ProtocolHandlerParams) (sessionResult : Result<LdapSession, AuthError>) : Result<AuthenticatedResponse, AuthError> =
     match sessionResult with
     | Error e -> e |> Error

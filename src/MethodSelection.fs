@@ -93,7 +93,6 @@ let protocolMethods (connectionType : ConnectionType) : AuthenticationMethod lis
 
 ///
 /// True when the method is accepted by the protocol.
-///
 let private isSupportedByProtocol (protocolSupported : Set<AuthenticationMethod>) (method : AuthenticationMethod) : bool =
     protocolSupported |> Set.contains method
 

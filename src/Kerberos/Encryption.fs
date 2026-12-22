@@ -109,7 +109,6 @@ let private ecbDecrypt (key : byte array) (data : byte array) : byte array =
 
 ///
 /// Residual last-block length for ciphertext stealing (a full block when evenly divisible).
-///
 let private stolenByteCount (messageLength : int) : int =
     match messageLength % Aes.BlockSize with
     | 0 -> Aes.BlockSize
@@ -118,7 +117,6 @@ let private stolenByteCount (messageLength : int) : int =
 
 ///
 /// CBC-CS3 steal: swap the last two ciphertext blocks and truncate Cn-1 ([RFC 3962]).
-///
 let private stealLastCiphertextBlocks (cbcCipher : byte array) (plainLength : int) : byte array =
     let lastTwoStart = cbcCipher.Length - 2 * Aes.BlockSize
     let prefix =
@@ -157,7 +155,6 @@ let private ciphertextBlocks (ciphertext : byte array) : byte array array =
 
 ///
 /// CBC-decrypt every full block except the stolen pair; return plaintext and the next CBC chain value.
-///
 let private decryptCtsPrefix (key : byte array) (blocks : byte array array) : byte array * byte array =
     let prefixCount = blocks.Length - 2
     match prefixCount > 0 with
@@ -172,7 +169,6 @@ let private decryptCtsPrefix (key : byte array) (blocks : byte array array) : by
 
 ///
 /// Undo CS3 stealing on the last two ciphertext blocks.
-///
 let private recoverStolenPlaintext (key : byte array) (cn : byte array) (stolen : byte array) (cbcChain : byte array) (stolenLen : int) : byte array * byte array =
     let dn = ecbDecrypt key cn
     let pn = xorBytes (Array.sub dn 0 stolenLen) (Array.sub stolen 0 stolenLen)
@@ -229,7 +225,6 @@ let rec private gcd a b =
 
 ///
 /// Rotate a big-endian bit string right by nbits.
-///
 let private rotateBytesRight (arr : byte array) (nbits : int) : byte array =
     let bitLength = arr.Length * 8
     let shift = nbits % bitLength
@@ -248,7 +243,6 @@ let private rotateBytesRight (arr : byte array) (nbits : int) : byte array =
 
 ///
 /// One's-complement (end-around carry) addition of two equal-length big-endian integers.
-///
 let private addOnesComplement (acc : byte array) (slice : byte array) : byte array =
     let rec addFromRight i carry =
         match i < 0 with
@@ -270,7 +264,6 @@ let private addOnesComplement (acc : byte array) (slice : byte array) : byte arr
 
 ///
 /// n-fold: fold an arbitrary bit string down to n bytes ([RFC 3961] §5.1).
-///
 let private nfold (input : byte array) (nbytes : int) : byte array =
     let stretchedLength = nbytes * input.Length / gcd nbytes input.Length
     let stretched =
@@ -282,7 +275,6 @@ let private nfold (input : byte array) (nbytes : int) : byte array =
 
 ///
 /// DK(key, constant) = DR(key, n-fold(constant)) truncated to the key length ([RFC 3961] §5.1).
-///
 let internal aesDerive (key : byte array) (constant : byte array) : byte array =
     let rec expand (seed : byte array) (plaintext : byte array) : byte array =
         match seed.Length >= key.Length with
@@ -362,7 +354,6 @@ let private swapBytes (arr : byte array) (a : int) (b : int) : unit =
 
 ///
 /// RC4 key-scheduling algorithm: identity permutation scrambled by the key.
-///
 let private rc4Ksa (keyBytes : byte array) : byte array =
     let state = Array.init Rc4.StateSize byte
     let rec scramble i j =
@@ -377,7 +368,6 @@ let private rc4Ksa (keyBytes : byte array) : byte array =
 
 ///
 /// RC4 pseudo-random generation: keystream XOR of the input.
-///
 let private rc4Prga (state : byte array) (input : byte array) : byte array =
     let rec emit (idx : int) (i : int) (j : int) (output : byte array) : byte array =
         match idx >= input.Length with
@@ -435,7 +425,6 @@ let private tryRc4Usage9Fallback (key : byte array) (cksum : byte array) (basicP
 
 ///
 /// Try MAC verification with fallback usage 8 (RFC 4757 errata).
-///
 let private tryRc4MacVerification (key : byte array) (keyUsage : int) (cksum : byte array) (basicPlaintext : byte array) : Result<byte array, CryptoError> =
     match rc4MacMatches key cksum basicPlaintext with
     | true -> stripRc4Confounder basicPlaintext |> Ok
@@ -473,7 +462,6 @@ let private md4H u v w = u ^^^ v ^^^ w
 
 ///
 /// Round 1: sequential X, shifts 3/7/11/19.
-///
 let private md4Round1 =
     [| 0, 3; 1, 7; 2, 11; 3, 19
        4, 3; 5, 7; 6, 11; 7, 19
@@ -483,7 +471,6 @@ let private md4Round1 =
 
 ///
 /// Round 2: X stride 4, shifts 3/5/9/13.
-///
 let private md4Round2 =
     [| 0, 3; 4, 5; 8, 9; 12, 13
        1, 3; 5, 5; 9, 9; 13, 13
@@ -493,7 +480,6 @@ let private md4Round2 =
 
 ///
 /// Round 3: X 0/8/4/12 then odds, shifts 3/9/11/15.
-///
 let private md4Round3 =
     [| 0, 3; 8, 9; 4, 11; 12, 15
        2, 3; 10, 9; 6, 11; 14, 15
@@ -503,7 +489,6 @@ let private md4Round3 =
 
 ///
 /// One MD4 operation, then rotate so the next target sits in `a`.
-///
 let private md4Step (f : uint32 -> uint32 -> uint32 -> uint32) (k : uint32) (x : uint32 array) (s : Md4Reg) (xi : int, shift : int) : Md4Reg =
     let a' = leftRotate (s.a + f s.b s.c s.d + x.[xi] + k) shift
     { a = s.d
@@ -594,7 +579,6 @@ let stringToKey (enctype : EncryptionType) (password : string) (salt : string) :
 
 ///
 /// Encrypt plaintext using the given key and Kerberos key usage number.
-///
 let internal encrypt (key : Key) (keyUsage : int) (plaintext : byte array) (confounder : byte array option) : Result<byte array, CryptoError> =
     match key.enctype with
     | EncryptionType.AES256_CTS_HMAC_SHA1_96 ->

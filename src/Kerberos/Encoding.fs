@@ -3,7 +3,6 @@
 /// Kerberos uses BER encoding over UDP/TCP to port 88.
 ///
 /// KEY RULE: All explicit context tags in Kerberos ASN.1 are CONSTRUCTED — they wrap inner tags.
-/// 
 module internal Fauli.Kerberos.Encoding
 
 
@@ -26,7 +25,6 @@ type TagConstruction =
 
 ///
 /// KDC-REQ-BODY fields ([RFC 4120] §5.4.1).
-///
 type KdcReqBody =
     { kdcOptions : byte array
       cname : byte array option
@@ -44,7 +42,6 @@ type EncodeKdcReqBody = KdcReqBody -> byte array
 
 ///
 /// Authenticator fields ([RFC 4120] §5.5.1).
-///
 type Authenticator =
     { crealm : byte array
       cname : byte array
@@ -224,7 +221,6 @@ let encodePaData (padataType : int) (padataValue : byte array) : byte array =
 
 ///
 /// KDC options: map option names to bit positions
-///
 let private kdcOptionMap =
     Map [ "forwardable", 1
           "forwarded", 2

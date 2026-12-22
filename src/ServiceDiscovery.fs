@@ -24,7 +24,6 @@ let spnPrefixFor (connectionType : ConnectionType) : SpnPrefix =
 
 ///
 /// Wire string for an SPN prefix.
-///
 let private prefixToString (prefix : SpnPrefix) : string =
     match prefix with
     | SpnCifs -> "cifs"
@@ -37,7 +36,6 @@ let private prefixToString (prefix : SpnPrefix) : string =
 
 ///
 /// True when the host string parses as an IP address.
-///
 let private hostLooksLikeIp (hostStr : string) : bool =
     match System.Net.IPAddress.TryParse hostStr with
     | true, _ -> true
@@ -46,7 +44,6 @@ let private hostLooksLikeIp (hostStr : string) : bool =
 
 ///
 /// Expand host to FQDN when needed; bare IPs are left unchanged.
-///
 let private expandHostToFqdn (hostStr : string) (realmStr : string) : string =
     match hostLooksLikeIp hostStr with
     | true -> hostStr
@@ -120,7 +117,6 @@ let tryExtractDomainFromUserName (userName : UserName) : DomainName option =
 
 ///
 /// Domain from optional username material (no monadic operators at call sites).
-///
 let private domainFromUserNameOption (userName : UserName option) : DomainName option =
     match userName with
     | None -> None
@@ -145,7 +141,6 @@ let principalNameFromUserName (userName : UserName) : string =
 
 ///
 /// Domain labels after the first hostname label, when present and non-empty.
-///
 let private domainFromFqdnParts (parts : string array) : DomainName option =
     match parts.Length >= 2 with
     | false -> None
@@ -184,14 +179,12 @@ let resolveDomain (userName : UserName option) (host : Host) : Result<DomainName
 
 ///
 /// Convert a DomainName into a KerberosRealm (uppercased AD DNS domain).
-///
 let private realmFromDomainName (DomainName domain) : Result<KerberosRealm, AuthError> =
     KerberosRealm.create domain
 
 
 ///
 /// Single-label non-IP host as a realm candidate.
-///
 let private realmFromSingleLabelHost (hostStr : string) : Result<KerberosRealm, AuthError> =
     match hostLooksLikeIp hostStr with
     | false when not (String.IsNullOrWhiteSpace hostStr) && not (hostStr.Contains('.')) ->

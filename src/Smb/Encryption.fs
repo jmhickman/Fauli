@@ -53,7 +53,6 @@ let transformFlagEncrypted = 0x0001us
 
 ///
 /// Parsed SMB2 TRANSFORM_HEADER + ciphertext ([MS-SMB2] §2.2.41).
-///
 type private TransformPacket =
     { header : byte array
       tag : byte array

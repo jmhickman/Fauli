@@ -51,13 +51,11 @@ type internal ServiceTicketResult =
 
 ///
 /// KDC_ERR_PREAUTH_REQUIRED (25) — client must provide pre-authentication.
-///
 let private krbPreauthRequired = 0x19
 
 
 ///
 /// PA-ENC-TIMESTAMP padata type (2) — encrypted timestamp pre-auth.
-///
 let private paEncTimestamp = 2
 
 
@@ -89,25 +87,21 @@ let private encryptBytes (key : Key) (usage : int) (plaintext : byte array) : Re
 
 ///
 /// PA-ETYPE-INFO padata type (11) — etype/salt pairs from KDC.
-///
 let private paEtypeInfo = 11
 
 
 ///
 /// PA-ETYPE-INFO2 padata type (19) — extended etype/salt pairs from KDC.
-///
 let private paEtypeInfo2 = 19
 
 
 ///
 /// PA-SUPPORTED-ETYPES padata type (165) — raw etype integers from KDC.
-///
 let private paSupportedEtypes = 165
 
 
 ///
 /// PrincipalName name-type: service instance (e.g. "cifs/server.domain.com").
-///
 let private nameSrvInst = Fauli.Constants.Kerberos.NameSrvInst
 
 
@@ -132,7 +126,6 @@ let private readUntilClose (client : Socket) : byte array =
 
 ///
 /// Read exactly `count` bytes into `buf`. Unit return type to indicate side-effectfulness
-///
 let private readExactly (client : Socket) (buf : byte array) (count : int) =
     let rec loop off remaining =
         match remaining = 0 with
@@ -170,7 +163,6 @@ let internal sendKdcRequest (kdcHost : string) (port : int) (request : byte arra
 
 ///
 /// Extract salt string from an etype entry's context field [1].
-///
 let private extractSaltString (v : BerValue) : string option =
     match v with
     | BerOctetString b -> Encoding.ASCII.GetString b |> Some
@@ -180,7 +172,6 @@ let private extractSaltString (v : BerValue) : string option =
 
 ///
 /// Extract raw octet bytes from a BerValue.
-///
 let private extractOctetBytesFromValue (v : BerValue) : byte array option =
     match v with
     | BerOctetString bytes -> bytes |> Some
@@ -206,7 +197,6 @@ let internal extractEtypeFromEntry (entry : BerValue) : (int * string option) op
 
 ///
 /// Extract etype entries from a PA-ETYPE-INFO or PA-ETYPE-INFO2 padata value.
-///
 let internal extractEtypesFromOctetField (fields : BerValue list) : (int * string option) list =
     let extractOctetBytes (fields : BerValue list) : byte array option =
         match contextAt fields 2 with
@@ -223,7 +213,6 @@ let internal extractEtypesFromOctetField (fields : BerValue list) : (int * strin
 
 ///
 /// Extract raw etype integers from a PA-SUPPORTED-ETYPES padata value.
-///
 let internal extractEtypesFromRawField (fields : BerValue list) : (int * string option) list =
     let parseRawEtypes (bytes : byte array) : (int * string option) list =
         let rec loop i acc =
@@ -263,14 +252,12 @@ let extractSupportedEtypes (errorData : byte array) : (int * string option) list
 
 ///
 /// PA-PAC-REQUEST padata element.
-///
 let private paPacOption () : byte array =
     encodePaData Fauli.Constants.Kerberos.PaPacRequest (encodePaPacRequest true)
 
 
 ///
 /// Encrypted PA-ENC-TIMESTAMP padata element for the given key and time.
-///
 let private paEncTsOption (key : Key) (now : DateTime) : Result<byte array, AuthError> =
     let usec = int ((now.Ticks % 10000000L) / 10L)
     let timestampBytes = encodePaEncTsEnc now (usec |> Some)
@@ -313,14 +300,12 @@ let private buildAsReqBody
 
 ///
 /// Assemble the full AS-REQ from a padata list and a prebuilt body.
-///
 let private assembleAsReq (padata : byte array array) (body : byte array) : byte array =
     encodeAsReq (encodeKdcReq 10 (Some padata) body)
 
 
 ///
 /// Build the initial (pre-auth discovery) AS-REQ with the given parameters.
-///
 let private buildInitialAsReqWithParams (username : string) (realm : string) (now : DateTime) (nonce : int) : byte array =
     assembleAsReq [| paPacOption () |] (buildAsReqBody username realm now nonce [| 18; 17; 23 |])
 
@@ -383,7 +368,6 @@ let internal buildPreauthAsReqForProver (username : string) (realm : string) (ke
 
 ///
 /// Match a preferred etype from the KDC's supported list.
-///
 let private matchPreferredEtype (targetEtype : int) (targetEnum : EncryptionType) (supported : (int * string option) list) : (EncryptionType * string option) option =
     let matchingSalt (et, salt) =
         match et = targetEtype with
@@ -407,7 +391,6 @@ let private pickPreferredEtype (supported : (int * string option) list) : Encryp
 
 ///
 /// Derive the salt string from optional salt or realm/username fallback.
-///
 let private deriveSaltStr (salt : string option) (realm : string) (username : string) : string =
     match salt with
     | Some s -> s
@@ -416,7 +399,6 @@ let private deriveSaltStr (salt : string option) (realm : string) (username : st
 
 ///
 /// Check the initial AS-REP and return the appropriate error or the supported etypes.
-///
 let private checkInitialAsRep (response : byte array) : Result<(int * string option) list, AuthError> =
     match isKrbError response with
     | false -> KerberosTGTAcquisitionFailed |> Error
@@ -433,7 +415,6 @@ let private checkInitialAsRep (response : byte array) : Result<(int * string opt
 
 ///
 /// Derive the pre-auth key from etype and password, then build and send the pre-auth AS-REQ.
-///
 let private sendPreAuthAsReq (kdcHost : string) (username : string) (realm : string) (etype : EncryptionType) (saltStr : string) (password : string) (response : byte array) : Result<byte array, AuthError> =
     match derivedKey etype password saltStr with
     | Error e -> e |> Error
@@ -449,7 +430,6 @@ let private sendPreAuthAsReq (kdcHost : string) (username : string) (realm : str
 
 ///
 /// Decode a KRB-ERROR response into an AuthError.
-///
 let private decodeKrbErrorToAuthError (asRep : byte array) : AuthError =
     let errCode, _ = decodeKrbError asRep
     match errCode with
@@ -459,7 +439,6 @@ let private decodeKrbErrorToAuthError (asRep : byte array) : AuthError =
 
 ///
 /// Check the pre-auth AS-REP and return the appropriate error or the decoded KDC-REP.
-///
 let private checkPreAuthAsRep (asRep : byte array) : Result<BerValue, AuthError> =
     match isKrbError asRep with
     | true -> decodeKrbErrorToAuthError asRep |> Error
@@ -547,14 +526,12 @@ let private extractTgtSessionKey (rep : BerValue) (etype : EncryptionType) (key 
 
 ///
 /// Set server time on the TGT result.
-///
 let private setServerTime (preAuthNow : DateTime) (tgt : TgtResult) : TgtResult =
     { tgt with serverTime = preAuthNow |> Some }
 
 
 ///
 /// Salt advertised by the KDC for a requested encryption type, if any.
-///
 let private saltForRequestedEtype (requestedEtype : EncryptionType) (supportedEtypes : (int * string option) list) : string option =
     let matchingSalt (et, salt) =
         match et = int requestedEtype with
@@ -627,7 +604,6 @@ let private extractTgtSessionKeyFromRep
 
 ///
 /// Initialize the accumulating exchange state.
-///
 let private initializeAsExchange
         (kdcHost : string)
         (username : string)
@@ -647,7 +623,6 @@ let private initializeAsExchange
 
 ///
 /// Step 1: Send initial AS-REQ and collect supported etypes + server time hint.
-///
 let private sendInitialRequest (state : AsExchange) : Result<AsExchange, AuthError> =
     let initialReq = buildInitialAsReq state.username state.realm
     let response = sendKdcRequest state.kdcHost 88 initialReq
@@ -666,7 +641,6 @@ let private sendInitialRequest (state : AsExchange) : Result<AsExchange, AuthErr
 
 ///
 /// Step 2: Send the pre-authenticated AS-REQ (auto or explicit etype).
-///
 let private sendPreAuthRequest (state : AsExchange) : Result<AsExchange, AuthError> =
     match
         buildAndSendPreAuthAsReq
@@ -703,7 +677,6 @@ let private extractTgtFromState (state : AsExchange) : Result<TgtResult, AuthErr
 
 ///
 /// Runs the full AS exchange using the state record and named steps.
-///
 let private runTgtAcquisition (initial : AsExchange) : Result<TgtResult, AuthError> =
     result {
         let! afterInitial = sendInitialRequest initial
@@ -737,7 +710,6 @@ let internal getTgt (kdcHost : string) (username : string) (password : string) (
 
 ///
 /// Encode a Kerberos principal name to its DER name-string bytes.
-///
 let private encodeCnameBytes (cname : BerValue) : byte array =
     let extractNameStrings (items : BerValue list) : string array =
         let asGeneralString item =
@@ -847,7 +819,6 @@ let internal extractServiceKey
 
 ///
 /// Extract cname from EncTGSRepPart field [22].
-///
 let private extractTgsCname (encTgsRepPart : BerValue) : BerValue option =
     match encTgsRepPart with
     | BerSequence fields -> contextAt fields 22
@@ -856,7 +827,6 @@ let private extractTgsCname (encTgsRepPart : BerValue) : BerValue option =
 
 ///
 /// Extract crealm from EncTGSRepPart field [23].
-///
 let private extractTgsCrealm (encTgsRepPart : BerValue) : string option =
     let extractCrealmString (v : BerValue) : string option =
         match v with
@@ -871,7 +841,6 @@ let private extractTgsCrealm (encTgsRepPart : BerValue) : string option =
 
 ///
 /// Decrypt TGS-REP enc-part after cipher extraction.
-///
 let private decryptTgsEncPart (tgt : TgtResult) (rep : BerValue) : Result<BerValue, AuthError> =
     match extractEncPartCipher rep with
     | None -> KerberosServiceTicketFailed |> Error
@@ -883,7 +852,6 @@ let private decryptTgsEncPart (tgt : TgtResult) (rep : BerValue) : Result<BerVal
 
 ///
 /// Package a service ticket after the TGS-REP enc-part is decrypted.
-///
 let private completeServiceTicket (tgt : TgtResult) (rep : BerValue) (encTgsRepPart : BerValue) : Result<ServiceTicketResult, AuthError> =
     match extractServiceKey encTgsRepPart, extractTicketBytes rep with
     | None, _ | _, None -> KerberosServiceTicketFailed |> Error
@@ -897,7 +865,6 @@ let private completeServiceTicket (tgt : TgtResult) (rep : BerValue) (encTgsRepP
 
 ///
 /// Continue TGS after the KDC reply is known not to be a KRB-ERROR.
-///
 let private finishServiceTicketAfterReply (tgt : TgtResult) (tgsRep : byte array) : Result<ServiceTicketResult, AuthError> =
     let rep = decodeKdcRep tgsRep
     match decryptTgsEncPart tgt rep with
@@ -907,7 +874,6 @@ let private finishServiceTicketAfterReply (tgt : TgtResult) (tgsRep : byte array
 
 ///
 /// Build the service ticket acquisition pipeline.
-///
 let private acquireServiceTicket (kdcHost : string) (tgt : TgtResult) (spn : string) (realm : string) : Result<ServiceTicketResult, AuthError> =
     let crealm = defaultArg tgt.crealm realm
     let cname =
@@ -939,14 +905,12 @@ let internal getServiceTicket (kdcHost : string) (tgt : TgtResult) (spn : string
 
 ///
 /// Extract ticket bytes and session key from a ServiceTicketResult.
-///
 let private extractTicketAndKey (svcTicket : ServiceTicketResult) : byte array * Key =
     svcTicket.ticketBytes, svcTicket.sessionKey
 
 
 ///
 /// Acquire a service ticket and extract its bytes and key.
-///
 let private acquireServiceTicketBytes (kdcHost : string) (tgt : TgtResult) (spn : string) (realm : string) : Result<byte array * Key, AuthError> =
     match getServiceTicket kdcHost tgt spn realm with
     | Error e -> e |> Error
@@ -1042,7 +1006,6 @@ let private gssSmbChecksumFlags = 0x103Eu
 
 ///
 /// Build Authenticator for SMB without mutual auth.
-///
 let private buildSmbAuthenticator (crealm : string) (cname : BerValue) (now : DateTime) : byte array =
     let cusec = int (now.Ticks % 10000000L / 10L)
     encodeAuthenticator
@@ -1056,7 +1019,6 @@ let private buildSmbAuthenticator (crealm : string) (cname : BerValue) (now : Da
 
 ///
 /// Build Authenticator with GSS-API checksum for DCE-style mutual auth.
-///
 let private buildSmbAuthenticatorMutual (crealm : string) (cname : BerValue) (now : DateTime) : byte array =
     let cusec = int (now.Ticks % 10000000L / 10L)
     let cksumBody = encodeGssApiChecksumBody gssSmbChecksumFlags

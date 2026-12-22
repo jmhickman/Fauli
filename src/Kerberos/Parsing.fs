@@ -54,21 +54,18 @@ let private readByte (state : ParserState) : Result<byte * ParserState, BerParse
 
 ///
 /// High bit set means another septet follows ([X.690] §8.1.2.4).
-///
 let private hasMoreTagOctets (b : byte) : bool =
     b &&& 0x80uy <> 0uy
 
 
 ///
 /// Fold one 7-bit tag-number septet into the accumulator.
-///
 let private appendTagSeptet (acc : int) (b : byte) : int =
     acc <<< 7 ||| (int b &&& 0x7F)
 
 
 ///
 /// Long-form tag number: septets until the continuation bit clears.
-///
 let private parseLongTagNumber (state : ParserState) : Result<int * ParserState, BerParseError> =
     let rec readSeptets st acc =
         match readByte st with
@@ -83,7 +80,6 @@ let private parseLongTagNumber (state : ParserState) : Result<int * ParserState,
 
 ///
 /// Short-form tag number when the low five bits are not the 0x1F escape.
-///
 let private shortFormTagNumber (tagByte : byte) : int option =
     match int (tagByte &&& 0x1Fuy) with
     | n when n < 31 -> Some n
@@ -141,7 +137,6 @@ let private parseTlv (state : ParserState) : Result<BerTag * byte array * Parser
 
 ///
 /// Try to parse a GeneralizedTime string. Falls back to BerRaw on any parse failure.
-///
 let private tryParseGeneralizedTime (value : byte array) : BerValue =
     try
         let s = System.Text.Encoding.ASCII.GetString value
@@ -156,7 +151,6 @@ let private tryParseGeneralizedTime (value : byte array) : BerValue =
 
 ///
 /// Accumulate bytes into an integer value for BER INTEGER parsing.
-///
 let private parseBerInteger (value : byte array) : BerValue =
     let rec accumulate idx acc =
         match idx >= value.Length with
@@ -170,7 +164,6 @@ let private parseBerInteger (value : byte array) : BerValue =
 
 ///
 /// Check whether the inner TLV consumed all of the content (explicit tag).
-///
 let private isCompleteInnerTlv (innerNext : ParserState) (content : byte array) : bool =
     innerNext.pos = content.Length
 
@@ -347,7 +340,6 @@ let applicationTag (data : byte array) : int =
 
 ///
 /// Extract error code from KRB-ERROR fields [6].
-///
 let private extractErrorCodeContext (v : BerValue) : int =
     match v with
     | BerContext (_, inner) -> defaultArg (asInteger inner) -1
@@ -362,7 +354,6 @@ let private extractErrorCode (fields : BerValue list) : int =
 
 ///
 /// Extract error text from KRB-ERROR fields [11].
-///
 let private extractErrorTextValue (v : BerValue) : string option =
     match v with
     | BerOctetString b -> Some (System.Text.Encoding.ASCII.GetString b)
@@ -400,7 +391,6 @@ let decodeKdcRep (data : byte array) : BerValue =
 
 ///
 /// Extract a GeneralString string from a BerValue.
-///
 let private toGeneralString (v : BerValue) : string option =
     match v with
     | BerGeneralString s -> Some s
@@ -409,7 +399,6 @@ let private toGeneralString (v : BerValue) : string option =
 
 ///
 /// Unwrap a context-tagged inner value from KDC-REP ticket field.
-///
 let private unwrapTicketInner (v : BerValue) : BerValue =
     match v with
     | BerContext (_, inner) -> inner
@@ -419,7 +408,6 @@ let private unwrapTicketInner (v : BerValue) : BerValue =
 
 ///
 /// Extract the ticket value from KDC-REP fields [5].
-///
 let private extractTicketValue (fields : BerValue list) : BerValue =
     match contextAt fields 5 with
     | Some v -> unwrapTicketInner v
@@ -428,7 +416,6 @@ let private extractTicketValue (fields : BerValue list) : BerValue =
 
 ///
 /// GeneralString components of a PrincipalName name-string SEQUENCE.
-///
 let private extractSnStrings (ss : BerValue list) : string array =
     let asGeneralString str =
         match str with
@@ -441,7 +428,6 @@ let private extractSnStrings (ss : BerValue list) : string array =
 
 ///
 /// Extract sname parts from a PrincipalName BER structure.
-///
 let private extractSnameParts (snFields : BerValue list) : byte array =
     let snType =
         match contextAt snFields 0 with
@@ -456,7 +442,6 @@ let private extractSnameParts (snFields : BerValue list) : byte array =
 
 ///
 /// Integer under a context tag, or a default when missing.
-///
 let internal integerAtOr (fields : BerValue list) (tag : int) (defaultValue : int) : int =
     match contextAt fields tag with
     | Some v -> defaultArg (asInteger v) defaultValue
@@ -465,7 +450,6 @@ let internal integerAtOr (fields : BerValue list) (tag : int) (defaultValue : in
 
 ///
 /// GeneralString under a context tag, or empty when missing.
-///
 let private generalStringAtOrEmpty (fields : BerValue list) (tag : int) : string =
     match contextAt fields tag with
     | Some v -> defaultArg (asGeneralString v) ""
@@ -474,7 +458,6 @@ let private generalStringAtOrEmpty (fields : BerValue list) (tag : int) : string
 
 ///
 /// OCTET STRING under a context tag, or empty when missing.
-///
 let internal octetStringAtOrEmpty (fields : BerValue list) (tag : int) : byte array =
     match contextAt fields tag with
     | Some v -> defaultArg (asOctetString v) [||]
@@ -483,7 +466,6 @@ let internal octetStringAtOrEmpty (fields : BerValue list) (tag : int) : byte ar
 
 ///
 /// Optional integer under a context tag.
-///
 let private integerAtOpt (fields : BerValue list) (tag : int) : int option =
     match contextAt fields tag with
     | Some v -> asInteger v
@@ -492,7 +474,6 @@ let private integerAtOpt (fields : BerValue list) (tag : int) : int option =
 
 ///
 /// Encode EncryptedData fields back to wire bytes.
-///
 let private encodeEncPartBytes (epFields : BerValue list) : byte array =
     Encoding.encodeEncryptedData
         (integerAtOr epFields 0 18)
@@ -502,7 +483,6 @@ let private encodeEncPartBytes (epFields : BerValue list) : byte array =
 
 ///
 /// Encode a Ticket SEQUENCE back to wire format.
-///
 let private encodeTicketFromFields (ticketFields : BerValue list) : byte array option =
     let tktVno = integerAtOr ticketFields 0 5
     let realmStr = generalStringAtOrEmpty ticketFields 1
@@ -574,7 +554,6 @@ let extractCrealm (rep : BerValue) : string option =
 
 ///
 /// Try to parse an e-data field into a PA-DATA sequence.
-///
 let private tryParsePaDataSequence (v : BerValue) : BerValue list =
     match v with
     | BerOctetString b -> defaultArg (asSequence (parseBer b)) []
@@ -598,7 +577,6 @@ let extractPaDataFromError (data : byte array) : BerValue list =
 
 ///
 /// Extract a GeneralizedTime from a BerValue (handles context-wrapped values).
-///
 let private extractGeneralizedTimeValue (v : BerValue) : DateTime option =
     match v with
     | BerGeneralizedTime dt -> Some dt

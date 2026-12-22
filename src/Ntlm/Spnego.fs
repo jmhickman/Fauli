@@ -37,7 +37,6 @@ type internal NtlmSpnegoPolicy =
 
 ///
 /// Credentials threaded through the challenge sequence.
-///
 type internal NtlmSpnegoCreds =
     { user: string
       domain: string

@@ -6,7 +6,6 @@
 /// thin adapter that maps the shared error into its own channel.
 ///
 /// See decodeLength and the named lenientBer / strictDer policies below.
-///
 module internal Fauli.Wire
 
 open System
@@ -135,7 +134,6 @@ let readUint32Le (arr : byte array) (offset : int) : uint32 =
 
 ///
 /// Stance on the BER indefinite-length marker 0x80.
-///
 type IndefiniteStance =
     | Reject
     | AcceptAsZero
@@ -153,7 +151,6 @@ type LengthOctetCountMask =
 
 ///
 /// Enumerable leniency axes of a definite-length decoder.
-///
 type LengthPolicy =
     { Indefinite: IndefiniteStance
       MaxOctetCount: int option
@@ -163,7 +160,6 @@ type LengthPolicy =
 
 ///
 /// Shared length-decode failure; each parser maps it into its own channel.
-///
 type LengthError =
     | IndefiniteRejected
     | ZeroOctetsRejected
@@ -271,5 +267,4 @@ type internal ResultBuilder() =
 
 ///
 /// The single permitted in-body sequencing mechanism.
-///
 let internal result = ResultBuilder()

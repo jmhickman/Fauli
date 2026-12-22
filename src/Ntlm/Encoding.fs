@@ -24,13 +24,11 @@ type AvId =
 
 ///
 /// AV_PAIR: AvId (2 bytes LE) + AvLen (2 bytes LE) + Value (AvLen bytes).
-///
 type AvPair = { avId : AvId; value : byte array }
 
 
 ///
 /// Parsed CHALLENGE_MESSAGE fields.
-///
 type ChallengeMessage =
     { targetName : string option
       negotiateFlags : uint32
@@ -43,7 +41,6 @@ type DecodeChallengeMessage = byte array -> Result<ChallengeMessage, AuthError>
 
 ///
 /// AUTHENTICATE_MESSAGE (Type 3) fields to encode.
-///
 type AuthenticateMessage =
     { negotiateFlags : uint32
       lmResponse : byte array
@@ -60,7 +57,6 @@ type EncodeAuthenticateMessage = AuthenticateMessage -> byte array
 
 ///
 /// One Type-3 payload and the offset of its 8-byte security buffer ([MS-NLMP] §2.2.1.3).
-///
 type private AuthenticateField =
     { securityBufferOffset : int
       payload : byte array }
@@ -71,7 +67,6 @@ let private signature = Fauli.Constants.ntlmsspSignature  // "NTLMSSP\0"
 
 ///
 /// Message type identifiers
-///
 let private ntLmNegotiate = 0x00000001
 
 
@@ -92,13 +87,11 @@ let private authenticateMicOffset = 72
 
 ///
 /// Minimum CHALLENGE_MESSAGE size: TargetInfoFields occupy offsets 40–47 ([MS-NLMP] §2.2.1.2).
-///
 let private challengeHeaderLength = 48
 
 
 ///
 /// NTLMSSP negotiate flag constants per [MS-NLMP] §2.2.2.5.
-///
 module NtlmFlags =
     let NegotiateUnicode = 0x00000001u
     let NegotiateOem = 0x00000002u
@@ -148,7 +141,6 @@ let defaultNegotiateFlags : uint32 =
 
 ///
 /// Write an MS-NLMP security buffer (Len, MaxLen, BufferOffset).
-///
 let private writeSecurityBuffer (buffer : byte array) (fieldOffset : int) (payloadOffset : int) (payload : byte array) : unit =
     writeUint16Le buffer fieldOffset (uint16 payload.Length)
     writeUint16Le buffer (fieldOffset + 2) (uint16 payload.Length)
@@ -157,21 +149,18 @@ let private writeSecurityBuffer (buffer : byte array) (fieldOffset : int) (paylo
 
 ///
 /// Encode a string to UTF-16LE bytes
-///
 let private toUtf16Le (s : string) : byte array =
     Encoding.Unicode.GetBytes s
 
 
 ///
 /// Encode a string to OEM bytes.
-///
 let private toOem (s : string) : byte array =
     Encoding.Default.GetBytes s
 
 
 ///
 /// Parse a sequence of AV_PAIR structures from the TargetInfo payload.
-///
 let private parseAvPairs (data : byte array) (offset : int) (len : int) : Result<AvPair list, AuthError> =
     let windowEnd = offset + len
     let rec loop pos acc =
@@ -192,7 +181,6 @@ let private parseAvPairs (data : byte array) (offset : int) (len : int) : Result
 
 ///
 /// Serialize AV_PAIR list (including MsvAvEOL terminator).
-///
 let internal encodeAvPairs (pairs : AvPair list) : byte array =
     let parts =
         pairs
@@ -247,7 +235,6 @@ let extractTimestamp (pairs : AvPair list) : DateTime option =
 
 ///
 /// Type-1 payload field: security-buffer position and field bytes.
-///
 type private NegotiateField =
     { securityBufferOffset : int
       payload : byte array }
@@ -255,7 +242,6 @@ type private NegotiateField =
 
 ///
 /// Type-1 payloads in wire order: Domain, Workstation.
-///
 let private negotiateFields (domainBytes : byte array) (workstationBytes : byte array) : NegotiateField list =
     [ { securityBufferOffset = 16; payload = domainBytes }
       { securityBufferOffset = 24; payload = workstationBytes } ]
@@ -323,7 +309,6 @@ let internal encodeNegotiateMessage (flags : uint32) (domain : string option) (w
 
 ///
 /// Decode a target name string from raw bytes using the negotiated encoding.
-///
 let private decodeTargetNameString (negotiateFlags : uint32) (bytes : byte array) : string =
     match negotiateFlags &&& uint32 NtlmFlags.NegotiateUnicode <> 0u with
     | true -> Encoding.Unicode.GetString bytes
@@ -332,7 +317,6 @@ let private decodeTargetNameString (negotiateFlags : uint32) (bytes : byte array
 
 ///
 /// Reject a buffer that cannot hold the CHALLENGE_MESSAGE header.
-///
 let private requireChallengeHeader (data : byte array) : Result<byte array, AuthError> =
     match data.Length < challengeHeaderLength with
     | true -> NtlmChallengeFailed |> Error
@@ -341,7 +325,6 @@ let private requireChallengeHeader (data : byte array) : Result<byte array, Auth
 
 ///
 /// Reject a buffer that does not start with the NTLMSSP signature.
-///
 let private requireNtlmsspSignature (data : byte array) : Result<byte array, AuthError> =
     match data.[0..7] <> signature with
     | true -> NtlmChallengeFailed |> Error
@@ -350,7 +333,6 @@ let private requireNtlmsspSignature (data : byte array) : Result<byte array, Aut
 
 ///
 /// Reject a buffer whose MessageType is not CHALLENGE_MESSAGE.
-///
 let private requireChallengeMessageType (data : byte array) : Result<byte array, AuthError> =
     match readUint32Le data 8 <> uint32 ntLmChallenge with
     | true -> NtlmChallengeFailed |> Error
@@ -359,7 +341,6 @@ let private requireChallengeMessageType (data : byte array) : Result<byte array,
 
 ///
 /// Slice a payload field, or fail when the declared offset/length overruns the buffer.
-///
 let private trySlicePayload (data : byte array) (offset : int) (len : int) : Result<byte array, AuthError> =
     match offset < 0 || len < 0 || offset > data.Length || len > data.Length - offset with
     | true -> NtlmChallengeFailed |> Error
@@ -409,7 +390,6 @@ let internal decodeChallengeMessage : DecodeChallengeMessage = fun data ->
 
 ///
 /// Encode a string with the encoding implied by NegotiateUnicode.
-///
 let private encodeAuthenticateString (negotiateFlags : uint32) (s : string) : byte array =
     match negotiateFlags &&& uint32 NtlmFlags.NegotiateUnicode <> 0u with
     | true -> toUtf16Le s
@@ -418,7 +398,6 @@ let private encodeAuthenticateString (negotiateFlags : uint32) (s : string) : by
 
 ///
 /// Type-3 payloads in wire order: LmResponse, NtResponse, Domain, User, Workstation, SessionKey.
-///
 let private authenticateFields (msg : AuthenticateMessage) : AuthenticateField list =
     [ { securityBufferOffset = 12; payload = msg.lmResponse }
       { securityBufferOffset = 20; payload = msg.ntResponse }
@@ -434,7 +413,6 @@ let private payloadBytesLength (fields : AuthenticateField list) : int =
 
 ///
 /// Write one security buffer and its payload; return the next payload offset.
-///
 let private writeAuthenticateField (buf : byte array) (payloadOffset : int) (field : AuthenticateField) : int =
     writeSecurityBuffer buf field.securityBufferOffset payloadOffset field.payload
     Array.Copy(field.payload, 0, buf, payloadOffset, field.payload.Length)
@@ -444,7 +422,6 @@ let private writeAuthenticateField (buf : byte array) (payloadOffset : int) (fie
 
 ///
 /// Write signature, MessageType, NegotiateFlags, and MIC.
-///
 let private writeAuthenticateHeader (msg : AuthenticateMessage) (buf : byte array) : byte array =
     Array.Copy(signature, buf, 8)
     writeUint32Le buf 8 (uint32 ntLmAuthenticate)
@@ -456,7 +433,6 @@ let private writeAuthenticateHeader (msg : AuthenticateMessage) (buf : byte arra
 
 ///
 /// Lay out every Type-3 payload after the fixed header.
-///
 let private writeAuthenticatePayloads (fields : AuthenticateField list) (buf : byte array) : byte array =
     fields
     |> List.fold (writeAuthenticateField buf) authenticateHeaderLength
@@ -467,7 +443,6 @@ let private writeAuthenticatePayloads (fields : AuthenticateField list) (buf : b
 
 ///
 /// Encode an AUTHENTICATE_MESSAGE (Type 3) for NetNTLMv2.
-///
 let internal encodeAuthenticateMessage : EncodeAuthenticateMessage = fun msg ->
     let fields = authenticateFields msg
     Array.zeroCreate (authenticateHeaderLength + payloadBytesLength fields)

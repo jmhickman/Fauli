@@ -12,14 +12,12 @@ open Fauli.Ldap.Handler
 
 ///
 /// Extract viable authentication methods from the request.
-///
 let private selectViableMethods (request : AuthenticationRequest) : AuthenticationMethod list =
     selectMethods request.connectionType request.credential
 
 
 ///
 /// Username carried by a UserPassword credential, if any.
-///
 let private userNameFromCredential (credential : Credential) : UserName option =
     match credential with
     | UserPassword creds -> Some creds.userName
@@ -28,7 +26,6 @@ let private userNameFromCredential (credential : Credential) : UserName option =
 
 ///
 /// Client principal bytes from an optional cname BER value.
-///
 let private clientNameBytesFromCname (cname : Fauli.Kerberos.Parsing.BerValue option) : byte array =
     match cname with
     | Some cn -> berEncodeValue cn
@@ -37,7 +34,6 @@ let private clientNameBytesFromCname (cname : Fauli.Kerberos.Parsing.BerValue op
 
 ///
 /// Build KerberosTicketParams from a service ticket result.
-///
 let private buildKerberosTicketParams (spn : ServiceName) (svcTicket : ServiceTicketResult) : ProtocolHandlerParams =
     let sessionKey = ServiceSessionKey (svcTicket.sessionKey.contents, int svcTicket.sessionKey.enctype)
     KerberosTicket
@@ -50,7 +46,6 @@ let private buildKerberosTicketParams (spn : ServiceName) (svcTicket : ServiceTi
 
 ///
 /// Map a service-ticket Result into ProtocolHandlerParams.
-///
 let private mapServiceTicketToParams (spn : ServiceName) (svcTicketResult : Result<ServiceTicketResult, AuthError>) : Result<ProtocolHandlerParams, AuthError> =
     match svcTicketResult with
     | Error e -> e |> Error
@@ -59,7 +54,6 @@ let private mapServiceTicketToParams (spn : ServiceName) (svcTicketResult : Resu
 
 ///
 /// TGS exchange: TGT + SPN + realm → ProtocolHandlerParams.
-///
 let private acquireServiceTicketParams (kdcHost : string) (spn : ServiceName) (realmStr : string) (tgt : TgtResult) : Result<ProtocolHandlerParams, AuthError> =
     let (ServiceName spnStr) = spn
     getServiceTicket kdcHost tgt spnStr realmStr
@@ -68,7 +62,6 @@ let private acquireServiceTicketParams (kdcHost : string) (spn : ServiceName) (r
 
 ///
 /// Password material required for AS-REQ, or NoSuitableAuthMethod.
-///
 let private passwordCredentialFromRequest (request : AuthenticationRequest) : Result<UserNamePassword, AuthError> =
     match request.credential with
     | UserPassword creds -> creds |> Ok
@@ -77,7 +70,6 @@ let private passwordCredentialFromRequest (request : AuthenticationRequest) : Re
 
 ///
 /// Acquire TGT then service ticket for a password credential and resolved realm.
-///
 let private passwordKerberosWithRealm (request : AuthenticationRequest) (creds : UserNamePassword) (realm : KerberosRealm) : Result<ProtocolHandlerParams, AuthError> =
     let (Host kdcHost) = request.kdcHost
     let (KerberosRealm realmStr) = realm
@@ -92,7 +84,6 @@ let private passwordKerberosWithRealm (request : AuthenticationRequest) (creds :
 
 ///
 /// Password Kerberos: short principal + realm → TGT → service ticket.
-///
 let private tryKerberosPassword (request : AuthenticationRequest) (realm : KerberosRealm) : Result<ProtocolHandlerParams, AuthError> =
     match passwordCredentialFromRequest request with
     | Error e -> e |> Error
@@ -101,7 +92,6 @@ let private tryKerberosPassword (request : AuthenticationRequest) (realm : Kerbe
 
 ///
 /// Continue password Kerberos after realm resolution.
-///
 let private continuePasswordKerberos (request : AuthenticationRequest) (realmResult : Result<KerberosRealm, AuthError>) : Result<ProtocolHandlerParams, AuthError> =
     match realmResult with
     | Error e -> e |> Error
@@ -110,7 +100,6 @@ let private continuePasswordKerberos (request : AuthenticationRequest) (realmRes
 
 ///
 /// Derive realm (credential-first) then run password Kerberos.
-///
 let private tryKerberos (request : AuthenticationRequest) : Result<ProtocolHandlerParams, AuthError> =
     resolveRealm (userNameFromCredential request.credential) request.kdcHost
     |> continuePasswordKerberos request
@@ -118,7 +107,6 @@ let private tryKerberos (request : AuthenticationRequest) : Result<ProtocolHandl
 
 ///
 /// After a TGT is in hand, resolve realm from the ticket, build SPN, acquire service ticket.
-///
 let private continueWithTgt (request : AuthenticationRequest) (tgt : TgtResult) : Result<ProtocolHandlerParams, AuthError> =
     match resolveRealmFromTgtCrealm tgt.crealm request.kdcHost with
     | Error e -> e |> Error
@@ -131,7 +119,6 @@ let private continueWithTgt (request : AuthenticationRequest) (tgt : TgtResult) 
 
 ///
 /// Continue after TGT extraction from ticket material.
-///
 let private continueAfterTgtExtraction (request : AuthenticationRequest) (tgtResult : Result<TgtResult, AuthError>) : Result<ProtocolHandlerParams, AuthError> =
     match tgtResult with
     | Error e -> e |> Error
@@ -160,7 +147,6 @@ let private tryKerberosCcache (request : AuthenticationRequest) (ccache : Ccache
 
 ///
 /// Package resolved NTLM identity material for protocol handlers.
-///
 let private packageNtlmParams (creds : UserNamePassword) (domain : DomainName) : ProtocolHandlerParams =
     let shortName = principalNameFromUserName creds.userName
     NtlmResponse
@@ -172,7 +158,6 @@ let private packageNtlmParams (creds : UserNamePassword) (domain : DomainName) :
 
 ///
 /// Continue NetNTLMv2 after domain resolution.
-///
 let private continueNtlmAfterDomain (creds : UserNamePassword) (domainResult : Result<DomainName, AuthError>) : Result<ProtocolHandlerParams, AuthError> =
     match domainResult with
     | Error e -> e |> Error
@@ -194,14 +179,12 @@ let private tryNetNtlmV2 (request : AuthenticationRequest) : Result<ProtocolHand
 
 ///
 /// NetNTLMv1 is not yet supported; always returns an error.
-///
 let private tryNetNtlmV1 (_ : AuthenticationRequest) : Result<ProtocolHandlerParams, AuthError> =
     NtlmVersionNotSupported |> Error
 
 
 ///
 /// Kerberos dispatch: ticket material vs password path.
-///
 let private attemptKerberos (request : AuthenticationRequest) : Result<ProtocolHandlerParams, AuthError> =
     match request.credential with
     | KerberosKirbi kirbi -> tryKerberosKirbi request kirbi
@@ -211,7 +194,6 @@ let private attemptKerberos (request : AuthenticationRequest) : Result<ProtocolH
 
 ///
 /// Dispatch an AuthenticationMethod to its solver function.
-///
 let private attemptMethod (method : AuthenticationMethod) (request : AuthenticationRequest) : Result<ProtocolHandlerParams, AuthError> =
     match method with
     | Kerberos -> attemptKerberos request
@@ -222,7 +204,6 @@ let private attemptMethod (method : AuthenticationMethod) (request : Authenticat
 
 ///
 /// Collapse the sequential attempt outcome when the method list is exhausted.
-///
 let private finalizeMethodAttempts (lastError : AuthError option) : Result<ProtocolHandlerParams, AuthError> =
     match lastError with
     | Some e -> e |> Error
@@ -283,7 +264,6 @@ let private continueAfterParams (request : AuthenticationRequest) (paramsResult 
 /// authenticated connection to the target service, and returns an
 /// <see cref="T:Fauli.Domain.AuthenticatedResponse"/> (or an <see cref="T:Fauli.Domain.AuthError"/>).
 /// </summary>
-///
 /// <para><b>Request fields</b></para>
 /// <list type="table">
 ///   <listheader><term>Field</term><description>Role</description></listheader>
@@ -325,13 +305,11 @@ let private continueAfterParams (request : AuthenticationRequest) (paramsResult 
 ///     </description>
 ///   </item>
 /// </list>
-///
 /// <para><b>Method selection (credential × protocol)</b></para>
 /// Viable methods are the intersection of what the credential can do and what the protocol accepts,
 /// in credential priority order. For password creds against SMB/LDAP that is typically
 /// <c>Kerberos</c> then <c>NetNTLMv2</c>. Empty intersection → <c>NoSuitableAuthMethod</c>
-/// (e.g. <c>NoCredential</c> on SMB when Anonymous is filtered out by selection rules).
-///
+/// (e.g. <c>NoCredential</c> on SMB when Anonymous is filtered out by selection rules).///
 /// <para><b>Realm and domain resolution</b></para>
 /// Kerberos realm and NTLM domain are resolved credential-first:
 /// <list type="number">
@@ -343,7 +321,6 @@ let private continueAfterParams (request : AuthenticationRequest) (paramsResult 
 /// Kerberos fails with <c>KerberosRealmUnreachable</c>, NTLM with <c>NtlmDomainNotFound</c>.
 /// UPN/down-level names are stripped to the short principal before AS-REQ / NTLM Type3
 /// (<c>Administrator@AD-LAB.LOCAL</c> → principal <c>Administrator</c>, realm/domain from the suffix).
-///
 /// <para><b>Behavior by credential</b></para>
 /// <list type="table">
 ///   <listheader><term>Credential</term><description>Behavior</description></listheader>
@@ -379,7 +356,6 @@ let private continueAfterParams (request : AuthenticationRequest) (paramsResult 
 ///     <description>No viable method for SMB/LDAP in practice → <c>NoSuitableAuthMethod</c>.</description>
 ///   </item>
 /// </list>
-///
 /// <para><b>Behavior by connection type</b></para>
 /// <list type="table">
 ///   <listheader><term>ConnectionType</term><description>On success</description></listheader>
@@ -406,10 +382,7 @@ let private continueAfterParams (request : AuthenticationRequest) (paramsResult 
 ///     <description><c>Error UnsupportedConnectionType</c>.</description>
 ///   </item>
 /// </list>
-///
-///
 /// </remarks>
-///
 /// <param name="request">Fully populated authentication request (protocol, credential, hosts).</param>
 /// <returns>
 /// <c>Ok AuthenticatedResponse</c> with a live protocol session, or <c>Error AuthError</c>.

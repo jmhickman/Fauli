@@ -12,7 +12,6 @@ open Fauli.Wire
 
 ///
 /// Result of computing the NetNTLMv2 response.
-///
 type NtlmV2Response =
     { lmResponse : byte array
       ntResponse : byte array
@@ -22,21 +21,18 @@ type NtlmV2Response =
 
 ///
 /// MsvAvFlags = 0x00000002: authentication MIC is present ([MS-NLMP] §2.2.2.1).
-///
 let private micPresentFlag : AvPair =
     { avId = AvId.MsvAvFlags; value = BitConverter.GetBytes 0x00000002u }
 
 
 ///
 /// Compute the NT-Hash.
-///
 let internal computeNtHash (password : string) : byte array =
     md4 (Encoding.Unicode.GetBytes password)
 
 
 ///
 /// Compute the NTLMv2 response key
-///
 let internal computeNtlmV2Hash (ntHash : byte array) (username : string) (domain : string) : byte array =
     use hmac = new HMACMD5(ntHash)
     let identity =
@@ -48,7 +44,6 @@ let internal computeNtlmV2Hash (ntHash : byte array) (username : string) (domain
 
 ///
 /// FILETIME for the client blob: prefer the server's MsvAvTimestamp, else now.
-///
 let private clientBlobTimestamp (serverTimestamp : DateTime option) : byte array =
     match serverTimestamp with
     | Some ts -> ts.ToFileTime()
@@ -58,7 +53,6 @@ let private clientBlobTimestamp (serverTimestamp : DateTime option) : byte array
 
 ///
 /// Drop EOL (re-emitted by encodeAvPairs) and any server MsvAvFlags we will replace.
-///
 let private isRetainedAvPair (pair : AvPair) : bool =
     pair.avId <> AvId.MsvAvEOL && pair.avId <> AvId.MsvAvFlags
 
@@ -69,7 +63,6 @@ let private withMicPresentFlag (pairs : AvPair list) : AvPair list =
 
 ///
 /// TargetInfo for the client blob: server AV_PAIRs plus the MIC-present flag.
-///
 let private clientAvPairs (targetInfo : AvPair list) : byte array =
     targetInfo
     |> List.filter isRetainedAvPair
@@ -94,7 +87,6 @@ let private buildClientBlob (clientChallenge : byte array) (targetInfo : AvPair 
 
 ///
 /// Compute NTProofStr from the NTLMv2 hash, server challenge, and client blob.
-///
 let private computeNtProofStr (ntlmV2Hash : byte array) (serverChallenge : byte array) (clientBlob : byte array) : byte array =
     use hmac = new HMACMD5(ntlmV2Hash)
     hmac.ComputeHash(concat2 serverChallenge clientBlob)
@@ -102,7 +94,6 @@ let private computeNtProofStr (ntlmV2Hash : byte array) (serverChallenge : byte 
 
 ///
 /// Compute the LMv2 response (used in the LmChallengeResponse field).
-///
 let private computeLmV2Response (ntlmV2Hash : byte array) (serverChallenge : byte array) (clientChallenge : byte array) : byte array =
     use hmac = new HMACMD5(ntlmV2Hash)
     let lmHash = hmac.ComputeHash(concat2 serverChallenge clientChallenge)
@@ -111,7 +102,6 @@ let private computeLmV2Response (ntlmV2Hash : byte array) (serverChallenge : byt
 
 ///
 /// Derive the exported session key from the NTLMv2 hash and NTProofStr.
-///
 let internal computeExportedSessionKey (ntlmV2Hash : byte array) (ntProofStr : byte array) : byte array = 
     use hmac = new HMACMD5(ntlmV2Hash)
     hmac.ComputeHash ntProofStr 
@@ -119,7 +109,6 @@ let internal computeExportedSessionKey (ntlmV2Hash : byte array) (ntProofStr : b
 
 ///
 /// Compute the Message Integrity Code (MIC).
-///
 let internal computeMic (exportedSessionKey : byte array) (negotiateMessage : byte array) (challengeMessage : byte array) (authenticateMessage : byte array) : byte array =
     use hmac = new HMACMD5(exportedSessionKey)
     hmac.ComputeHash(concatMany [| negotiateMessage; challengeMessage; authenticateMessage |])
@@ -127,7 +116,6 @@ let internal computeMic (exportedSessionKey : byte array) (negotiateMessage : by
 
 ///
 /// RC4 encrypt/decrypt
-///
 let private rc4 (key : byte array) (data : byte array) : byte array =
     let s = Array.init 256 id
     let mutable j = 0
@@ -153,7 +141,6 @@ let private rc4 (key : byte array) (data : byte array) : byte array =
 
 ///
 /// Compute the complete NetNTLMv2
-///
 let internal computeNtlmV2Response (password : string) (username : string) (domain : string) (challenge : ChallengeMessage) : NtlmV2Response =
     let ntHash = computeNtHash password
     let ntlmV2Hash = computeNtlmV2Hash ntHash username domain
