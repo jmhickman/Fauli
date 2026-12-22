@@ -20,22 +20,15 @@ open Fauli.Ntlm.Encoding
 ///
 /// Per-transport parameters of the shared challenge sequence. SMB and LDAP
 /// divergences are data here; the pipeline code is identical for both.
+/// type1Flags are advertised in the Type1 NegotiateFlags DWORD and differ
+/// per transport on the wire. type3Flags picks the Type3 NegotiateFlags
+/// from the server challenge: the intersection with the transport's own
+/// Type1 set, on both transports. workstationFallback labels the machine
+/// when its name is unusable.
 ///
 type NtlmSpnegoPolicy =
-    { /// Flags advertised in the Type1 NegotiateFlags DWORD. Differs per
-      ///
-      /// transport; the difference is wire-visible.
-      type1Flags: uint32
-      ///
-      /// How Type3 NegotiateFlags are chosen from the server challenge
-      /// flags: the intersection with the transport's own Type1 set, on
-      /// both transports.
-      ///
+    { type1Flags: uint32
       type3Flags: (uint32 -> uint32)
-      ///
-      /// Fallback workstation label when the machine name is unusable.
-      /// Per transport; wire-visible.
-      ///
       workstationFallback: string }
 
 
