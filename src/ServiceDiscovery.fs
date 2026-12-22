@@ -110,8 +110,8 @@ let private domainFromUserNameOption (userName : UserName option) : DomainName o
 
 ///
 /// Kerberos/NTLM principal short name: strip UPN or down-level domain qualifiers.
-///   Administrator@AD-LAB.LOCAL → Administrator
-///   AD-LAB\Administrator       → Administrator
+///   Administrator@EXAMPLE.COM → Administrator
+///   EXAMPLE\Administrator       → Administrator
 ///   Administrator              → Administrator
 ///
 let principalNameFromUserName (userName : UserName) : string =

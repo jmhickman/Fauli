@@ -312,14 +312,14 @@ let private continueAfterParams (request : AuthenticationRequest) (paramsResult 
 /// <para><b>Realm and domain resolution</b></para>
 /// Kerberos realm and NTLM domain are resolved credential-first:
 /// <list type="number">
-///   <item>Username UPN (<c>user@AD-LAB.LOCAL</c>) or down-level (<c>DOMAIN\user</c>).</item>
+///   <item>Username UPN (<c>user@EXAMPLE.COM</c>) or down-level (<c>DOMAIN\user</c>).</item>
 ///   <item>For kirbi/ccache: TGT <c>crealm</c> embedded in the ticket.</item>
 ///   <item>Else DNS domain from <c>kdcHost</c> FQDN (labels after the first).</item>
 /// </list>
 /// Bare IP with a plain username (no <c>@</c> / <c>\</c> domain) cannot supply realm or domain:
 /// Kerberos fails with <c>KerberosRealmUnreachable</c>, NTLM with <c>NtlmDomainNotFound</c>.
 /// UPN/down-level names are stripped to the short principal before AS-REQ / NTLM Type3
-/// (<c>Administrator@AD-LAB.LOCAL</c> → principal <c>Administrator</c>, realm/domain from the suffix).
+/// (<c>Administrator@EXAMPLE.COM</c> → principal <c>Administrator</c>, realm/domain from the suffix).
 /// <para><b>Behavior by credential</b></para>
 /// <list type="table">
 ///   <listheader><term>Credential</term><description>Behavior</description></listheader>

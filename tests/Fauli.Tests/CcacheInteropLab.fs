@@ -5,7 +5,7 @@ open Fauli.Domain
 open Fauli.Kerberos.TicketIngestion
 
 // Real-world pin: fixtures/lab-low.ccache, captured from a genuine MIT kinit
-// of ad-test-low@AD-LAB.LOCAL against a live DC and committed byte-for-byte.
+// of a live-DC kinit and committed byte-for-byte.
 // The v4 keyblock length is 32-bit in MIT output (enctype 0012, length
 // 00000020) while the enctype stays 16-bit; this pin keeps parsing honest
 // against the implementation whose format doc we cite. The file also carries
