@@ -2,19 +2,10 @@ module internal Fauli.Kerberos.TicketIngestion
 
 open System
 
-
 open Fauli.Domain
-
-
 open Fauli.Kerberos.Parsing
-
-
 open Fauli.Kerberos.Auth
-
-
 open Fauli.Kerberos.Encryption
-
-
 open Fauli.Wire
 
 
@@ -265,30 +256,28 @@ let private findTicketsContextOffset (rawData : byte array) (seqItems : (int * i
 ///
 /// Extract full Ticket TLVs from the original KRB-CRED bytes.
 let private extractRawTickets (rawData : byte array) : Result<byte array list, TicketParseError> =
-    match parseTlvBytes rawData 0 with
-    | Error e -> e |> Error
-    | Ok (appCs, _) ->
-        match parseTlvBytes rawData appCs with
-        | Error e -> e |> Error
-        | Ok (seqCs, seqCe) ->
-            match parseSequenceItems rawData seqCs seqCe with
-            | Error e -> e |> Error
-            | Ok seqItems ->
-                match findTicketsContextOffset rawData seqItems with
-                | None -> Ok []
-                | Some ticketsCtx ->
-                    match parseTlvBytes rawData ticketsCtx with
-                    | Error e -> e |> Error
-                    | Ok (ctxCs, _) ->
-                        match parseTlvBytes rawData ctxCs with
-                        | Error e -> e |> Error
-                        | Ok (ticketSeqCs, ticketSeqCe) ->
-                            parseSequenceItems rawData ticketSeqCs ticketSeqCe
-                            |> Result.map
-                                (fun items ->
-                                    items
-                                    |> List.map (fun (tlvStart, nextPos) ->
-                                        Array.sub rawData tlvStart (nextPos - tlvStart)))
+    ///
+    /// Slice the ticket TLVs out of the tickets context's SEQUENCE OF Ticket.
+    let ticketsUnder (ticketsCtx : int) =
+        result {
+            let! ctxCs, _ = parseTlvBytes rawData ticketsCtx
+            let! ticketSeqCs, ticketSeqCe = parseTlvBytes rawData ctxCs
+            let! items = parseSequenceItems rawData ticketSeqCs ticketSeqCe
+            return
+                items
+                |> List.map (fun (tlvStart, nextPos) -> Array.sub rawData tlvStart (nextPos - tlvStart))
+        }
+
+
+    result {
+        let! appCs, _ = parseTlvBytes rawData 0
+        let! seqCs, seqCe = parseTlvBytes rawData appCs
+        let! seqItems = parseSequenceItems rawData seqCs seqCe
+        return!
+            match findTicketsContextOffset rawData seqItems with
+            | None -> Ok []
+            | Some ticketsCtx -> ticketsUnder ticketsCtx
+    }
 
 
 ///
