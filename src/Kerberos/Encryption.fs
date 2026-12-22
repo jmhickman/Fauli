@@ -2,9 +2,16 @@ module internal Fauli.Kerberos.Encryption
 
 
 open System
+
+
 open System.Security.Cryptography
+
+
 open System.Text
+
+
 open Fauli.Wire
+
 
 open Fauli.Constants
 
@@ -38,7 +45,7 @@ type private Md4Reg =
       d : uint32 }
 
 
-module public KeyUsage =
+module KeyUsage =
     let AsReqPaEncTs = 1
     let KdcRepTicket = 2
     let AsRepEncPart = 3
@@ -133,7 +140,7 @@ let private stealLastCiphertextBlocks (cbcCipher : byte array) (plainLength : in
           Array.sub cnMinus1 0 (stolenByteCount plainLength) ]
 
 
-let internal aesCtsEncrypt (key : byte array) (plaintext : byte array) : byte array =
+let aesCtsEncrypt (key : byte array) (plaintext : byte array) : byte array =
     let cbcCipher = cbcEncryptZerosIv key (zeroPadToBlock plaintext)
     match plaintext.Length <= Aes.BlockSize with
     | true -> Array.sub cbcCipher 0 plaintext.Length
@@ -179,7 +186,7 @@ let private recoverStolenPlaintext (key : byte array) (cn : byte array) (stolen 
     xorBytes (ecbDecrypt key restoredCnMinus1) cbcChain, pn
 
 
-let internal aesCtsDecrypt (key : byte array) (ciphertext : byte array) : byte array =
+let aesCtsDecrypt (key : byte array) (ciphertext : byte array) : byte array =
     match ciphertext.Length <= Aes.BlockSize with
     | true -> ecbDecrypt key ciphertext
     | false ->
@@ -202,7 +209,7 @@ let internal aesCtsDecrypt (key : byte array) (ciphertext : byte array) : byte a
 /// PBKDF2-HMAC-SHA1, the primitive used by the AES string-to-key
 /// ([RFC 3962] §4, vectors in [RFC 6070]).
 ///
-let internal pbkdf2
+let pbkdf2
     (passwordBytes : byte array)
     (saltBytes : byte array)
     (iterations : int)
@@ -275,7 +282,7 @@ let private nfold (input : byte array) (nbytes : int) : byte array =
 
 ///
 /// DK(key, constant) = DR(key, n-fold(constant)) truncated to the key length ([RFC 3961] §5.1).
-let internal aesDerive (key : byte array) (constant : byte array) : byte array =
+let aesDerive (key : byte array) (constant : byte array) : byte array =
     let rec expand (seed : byte array) (plaintext : byte array) : byte array =
         match seed.Length >= key.Length with
         | true -> Array.sub seed 0 key.Length
@@ -289,7 +296,7 @@ let aesStringToKeyFull (keySize : int) (password : string) (salt : string) : byt
     aesDerive (aesStringToKey keySize password salt) (Encoding.ASCII.GetBytes "kerberos")
 
 
-let internal buildUsageConstant (keyUsage : int) (marker : byte) : byte array =
+let buildUsageConstant (keyUsage : int) (marker : byte) : byte array =
     [| byte (keyUsage >>> 24 &&& 0xFF)
        byte (keyUsage >>> 16 &&& 0xFF)
        byte (keyUsage >>> 8 &&& 0xFF)
@@ -338,7 +345,7 @@ let private aesDecrypt (key : byte array) (keyUsage : int) (ciphertext : byte ar
 ///
 /// Map RFC 4120 key usage to RFC 4757 T value.
 /// Per RFC 4757 §3 and errata: usage 3 → T=8, usage 23 → T=13; all others pass through.
-/// 
+///
 let private rc4MapUsage (keyUsage : int) : int =
     match keyUsage with
     | 3 -> 8
@@ -543,8 +550,8 @@ let private processBlock (h : Md4Reg) (x : uint32 array) : Md4Reg =
 ///
 /// Compute the MD4 hash (RFC 1320). Used for RC4-HMAC-MD5 key derivation
 /// (RFC 4757 §2) and NT-Hash computation in NetNTLMv2.
-/// 
-let internal md4 (input : byte array) : byte array =
+///
+let md4 (input : byte array) : byte array =
     let padded = md4Pad input
     let rec processBlocks blockStart (h : Md4Reg) =
         match blockStart > padded.Length - Md4.BlockBytes with
@@ -579,7 +586,7 @@ let stringToKey (enctype : EncryptionType) (password : string) (salt : string) :
 
 ///
 /// Encrypt plaintext using the given key and Kerberos key usage number.
-let internal encrypt (key : Key) (keyUsage : int) (plaintext : byte array) (confounder : byte array option) : Result<byte array, CryptoError> =
+let encrypt (key : Key) (keyUsage : int) (plaintext : byte array) (confounder : byte array option) : Result<byte array, CryptoError> =
     match key.enctype with
     | EncryptionType.AES256_CTS_HMAC_SHA1_96 ->
         aesEncrypt key.contents keyUsage plaintext confounder |> Ok
@@ -594,8 +601,8 @@ let internal encrypt (key : Key) (keyUsage : int) (plaintext : byte array) (conf
 /// Decrypt ciphertext using the given key and Kerberos key usage number.
 /// Follows RFC 3961 §5: derives encryption/MAC keys, verifies the checksum
 /// in constant time, then decrypts and strips the usage prefix.
-/// 
-let internal decrypt (key : Key) (keyUsage : int) (ciphertext : byte array) : Result<byte array, CryptoError> =
+///
+let decrypt (key : Key) (keyUsage : int) (ciphertext : byte array) : Result<byte array, CryptoError> =
     match key.enctype with
     | EncryptionType.AES256_CTS_HMAC_SHA1_96 ->
         aesDecrypt key.contents keyUsage ciphertext
@@ -611,8 +618,8 @@ let internal decrypt (key : Key) (keyUsage : int) (ciphertext : byte array) : Re
 /// Derives a key using the seed "prf", hashes the input, and encrypts
 /// the truncated hash under the derived key. Used for key derivation in
 /// password change and session key negotiation protocols.
-/// 
-let internal prf (key : Key) (input : byte array) : Result<byte array, CryptoError> =
+///
+let prf (key : Key) (input : byte array) : Result<byte array, CryptoError> =
     let aesPrfEncrypt (kp : byte array) (truncated : byte array) : byte array =
         use aes = Aes.Create()
         aes.Key <- kp

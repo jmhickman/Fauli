@@ -2,11 +2,20 @@ module internal Fauli.GssApi
 
 
 open System
+
+
 open Fauli.Wire
 
+
 open Fauli.Kerberos.Auth
+
+
 open Fauli.Kerberos.Encryption
+
+
 open Fauli.Kerberos.Parsing
+
+
 open Fauli.Constants
 
 
@@ -27,7 +36,7 @@ let private derOctetString (content : byte array) : byte array =
 ///
 /// Encode OID arc values as the bare OID *value* bytes (no tag/length).
 /// Callers wrap with their own TLV when needed.
-/// 
+///
 let private rawOidValue (oidStr : string) : byte array =
     let oid = new Security.Cryptography.Oid(oidStr)
     let components = oid.Value.Split('.') |> Array.map int
@@ -70,8 +79,8 @@ let private ntlmOid = rawOidValue ntlmsspMechOid
 ///
 /// Build a GSS-API InitContextToken wrapping the given AP-REQ.
 /// This is the format expected by RFC 4121-aware acceptors.
-/// 
-let internal buildGssInitContextToken (apReq : byte array) : byte array =
+///
+let buildGssInitContextToken (apReq : byte array) : byte array =
     derSequence (concatMany 
         [| [| 0x01uy |]
            derOctetString (Array.zeroCreate<byte> 16)
@@ -81,8 +90,8 @@ let internal buildGssInitContextToken (apReq : byte array) : byte array =
 ///
 /// Wrap a GSS-API token inside SPNEGO negTokenInit.
 /// This is the format SMB, LDAP, HTTP Negotiate, and RPC expect.
-/// 
-let internal wrapSpnego (gssToken : byte array) : byte array =
+///
+let wrapSpnego (gssToken : byte array) : byte array =
     let mechTypesSet = derTlv (derTag 0 true 0x11) krb5Oid  // SET OF { krb5Oid }
     derSequence (concatMany [| mechTypesSet; derOctetString gssToken |])
 
@@ -90,8 +99,8 @@ let internal wrapSpnego (gssToken : byte array) : byte array =
 ///
 /// Wrap NTLMSSP Type1 inside SPNEGO NegTokenInit (RFC 4178):
 ///   AID { SPNEGO_OID ; [0] SEQUENCE { [0] mechTypes{NTLM} ; [2] mechToken{Type1} } }
-/// 
-let internal wrapNtlmSpnego (ntlmType1 : byte array) : byte array =
+///
+let wrapNtlmSpnego (ntlmType1 : byte array) : byte array =
     let aidTag = [| 0x60uy |]  // GSS-API AID
     let ctx0 = [| byte 0xA0uy |]
     let ctx2 = [| byte 0xA2uy |]
@@ -108,8 +117,8 @@ let internal wrapNtlmSpnego (ntlmType1 : byte array) : byte array =
 ///
 /// Wrap NTLMSSP Type3 inside SPNEGO NegTokenResp:
 ///   [1] SEQUENCE { [2] OCTET STRING { Type3 } }
-/// 
-let internal wrapNtlmNegTokenResp (ntlmType3 : byte array) : byte array =
+///
+let wrapNtlmNegTokenResp (ntlmType3 : byte array) : byte array =
     let ctx1 = [| byte 0xA1uy |]  // SPNEGO context [1]
     let ctx2 = [| byte 0xA2uy |]  // SPNEGO context [2]
     let respToken = derTlv ctx2 (derOctetString ntlmType3)
@@ -141,8 +150,8 @@ type SmbGssKeyEstablishment =
 /// Build a SPNEGO NegTokenInit wrapping an AP-REQ (RFC 4178 + RFC 4121).
 /// MechTypes list standard Kerberos first, then MS KRB5 — Windows-like ordering,
 /// not the MS-KRB5-only profile common in some tooling.
-/// 
-let internal buildSpnegoToken (apReq : byte array) : byte array =
+///
+let buildSpnegoToken (apReq : byte array) : byte array =
     let aidTag = [| 0x60uy |]  // GSS-API AID
     let ctx0Constructed = [| byte 0xA0uy |]
     let ctx2Constructed = [| byte 0xA2uy |]
@@ -172,7 +181,7 @@ type SnegoState =
 ///
 /// Parse the 1-byte support field from negTokenResp.
 /// RFC 4178: ENUMERATED { accept-completed(0), accept-incomplete(1), reject(2), request-mic(3) }
-/// 
+///
 let private parseSnegoState (b : byte) : SnegoState =
     match b with
     | 0x00uy -> AcceptCompleted
@@ -188,7 +197,7 @@ let private parseSnegoState (b : byte) : SnegoState =
 ///
 /// Read a DER length at `offset`. Returns `(contentStart, contentLen)`.
 /// Total: out-of-range / invalid long-form → None (no exceptions).
-/// 
+///
 let private readDerLengthAt (data : byte array) (offset : int) : (int * int) option =
     match offset < data.Length with
     | false -> None
@@ -283,7 +292,7 @@ let private enumeratedValueByte (value : byte array) : byte =
 ///   [1] supportedMech OID (ignored here)
 ///   [2] responseToken OCTET STRING
 ///   [3] mechListMIC OCTET STRING (ignored here)
-/// 
+///
 let private applyNegTokenRespField (fields : NegTokenRespFields) (tag : byte) (value : byte array) : NegTokenRespFields =
     match tag with
     | 0xA0uy when isEnumeratedContent value ->
@@ -330,8 +339,8 @@ let private parseNegTokenRespBody (seqBody : byte array) : SnegoState * byte arr
 ///         [3] OCTET STRING mechListMIC OPTIONAL
 ///       }
 /// Total function: malformed input yields NegotiateState * None (no exceptions).
-/// 
-let internal parseSnegoNegTokenResp (data : byte array) : SnegoState * byte array option =
+///
+let parseSnegoNegTokenResp (data : byte array) : SnegoState * byte array option =
     match data.Length < 2 with
     | true -> NegotiateState, None
     | false ->
@@ -344,8 +353,8 @@ let internal parseSnegoNegTokenResp (data : byte array) : SnegoState * byte arra
 ///
 /// Extract the raw responseToken bytes from a (possibly already parsed) negTokenResp mechToken.
 /// The value passed here is usually the inner of the [2] context (the OCTET STRING value after tag+len).
-/// 
-let internal extractResponseToken (mechTokenValue : byte array) : byte array option =
+///
+let extractResponseToken (mechTokenValue : byte array) : byte array option =
     match mechTokenValue.Length < 2 with
     | true -> None
     | false when mechTokenValue.[0] <> berOctetString ->
@@ -381,7 +390,7 @@ let private findApRepByScan (gssToken : byte array) : byte array option =
     | None -> Some gssToken
 
 
-let internal stripGssApRepWrapper (gssToken : byte array) : byte array option =
+let stripGssApRepWrapper (gssToken : byte array) : byte array option =
     match gssToken.Length < 2 with
     | true -> None
     | false ->
@@ -409,8 +418,8 @@ let private apRepFromMechToken (mt : byte array) : byte array option =
 ///
 /// High-level: given a full security blob from SESSION_SETUP response (NegTokenResp),
 /// extract the inner AP_REP token bytes.
-/// 
-let internal extractApRepToken (blob : byte array) : byte array option =
+///
+let extractApRepToken (blob : byte array) : byte array option =
     let _, mechTokenOpt = parseSnegoNegTokenResp blob
     match mechTokenOpt with
     | None -> None
@@ -418,10 +427,7 @@ let internal extractApRepToken (blob : byte array) : byte array option =
 
 
 ///
-/// <summary>
 /// OCTET STRING payload when the value is (or unwraps to) one.
-/// </summary>
-///
 let rec private tryAsOctetString (v : BerValue) : byte array option =
     match v with
     | BerOctetString b -> Some b
@@ -431,10 +437,7 @@ let rec private tryAsOctetString (v : BerValue) : byte array option =
 
 
 ///
-/// <summary>
 /// SEQUENCE fields when the value is (or unwraps to) a SEQUENCE.
-/// </summary>
-///
 let rec private tryAsSequenceFields (v : BerValue) : BerValue list option =
     match v with
     | BerSequence fields -> Some fields
@@ -580,8 +583,8 @@ let private classifyBlobOutcome (blob : byte array) : GssNegotiationOutcome =
 /// Process a SESSION_SETUP response blob (AP-REP or KRB-ERROR).
 /// Returns typed establishment result so callers cannot treat KRB-ERROR as success.
 /// ticketSessionKey must be the FULL service ticket session key (32 bytes for AES256).
-/// 
-let internal processApRepForSmbKey (blob : byte array) (ticketSessionKey : byte array) : SmbGssKeyEstablishment =
+///
+let processApRepForSmbKey (blob : byte array) (ticketSessionKey : byte array) : SmbGssKeyEstablishment =
     blob
     |> classifyBlobOutcome
     |> establishSmbGssKey ticketSessionKey

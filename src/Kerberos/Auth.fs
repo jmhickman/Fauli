@@ -2,17 +2,30 @@ module internal Fauli.Kerberos.Auth
 
 
 open System
+
+
 open System.Net.Sockets
+
+
 open System.Text
 
+
 open Fauli.Domain
+
+
 open Fauli.Kerberos.Encoding
+
+
 open Fauli.Kerberos.Encryption
+
+
 open Fauli.Kerberos.Parsing
+
+
 open Fauli.Wire
 
 
-type internal TgtResult =
+type TgtResult =
     { ticketBytes : byte array
       sessionKey : Key
       sessionKeyType : int
@@ -41,7 +54,7 @@ type private AsExchange =
 /// Result of a successful TGS-REQ/TGS-REP exchange.
 /// Contains the service ticket, its session key, and client identity for AP-REQ construction.
 ///
-type internal ServiceTicketResult =
+type ServiceTicketResult =
     { ticketBytes : byte array
       sessionKey : Key
       encPart : BerValue
@@ -109,7 +122,7 @@ let private nameSrvInst = Fauli.Constants.Kerberos.NameSrvInst
 /// Read all remaining bytes from a socket until it closes.
 /// Uses ResizeArray (backed by List<byte>) because we're appending in a hot I/O loop —
 /// pre-allocating a fixed-size array isn't possible when the remote end controls framing.
-/// 
+///
 let private readUntilClose (client : Socket) : byte array =
     let buffer = ResizeArray<byte>()
     let chunk = Array.zeroCreate<byte> 4096
@@ -138,7 +151,7 @@ let private readExactly (client : Socket) (buf : byte array) (count : int) =
     loop 0 count |> ignore
 
 
-let internal sendKdcRequest (kdcHost : string) (port : int) (request : byte array) : byte array =
+let sendKdcRequest (kdcHost : string) (port : int) (request : byte array) : byte array =
     use client = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp)
     client.ReceiveTimeout <- 10000
     client.SendTimeout <- 10000
@@ -178,7 +191,7 @@ let private extractOctetBytesFromValue (v : BerValue) : byte array option =
     | _ -> None
 
 
-let internal extractEtypeFromEntry (entry : BerValue) : (int * string option) option =
+let extractEtypeFromEntry (entry : BerValue) : (int * string option) option =
     match entry with
     | BerSequence fields ->
         let etype =
@@ -197,7 +210,7 @@ let internal extractEtypeFromEntry (entry : BerValue) : (int * string option) op
 
 ///
 /// Extract etype entries from a PA-ETYPE-INFO or PA-ETYPE-INFO2 padata value.
-let internal extractEtypesFromOctetField (fields : BerValue list) : (int * string option) list =
+let extractEtypesFromOctetField (fields : BerValue list) : (int * string option) list =
     let extractOctetBytes (fields : BerValue list) : byte array option =
         match contextAt fields 2 with
         | None -> None
@@ -213,7 +226,7 @@ let internal extractEtypesFromOctetField (fields : BerValue list) : (int * strin
 
 ///
 /// Extract raw etype integers from a PA-SUPPORTED-ETYPES padata value.
-let internal extractEtypesFromRawField (fields : BerValue list) : (int * string option) list =
+let extractEtypesFromRawField (fields : BerValue list) : (int * string option) list =
     let parseRawEtypes (bytes : byte array) : (int * string option) list =
         let rec loop i acc =
             match i + 4 > bytes.Length with
@@ -227,7 +240,7 @@ let internal extractEtypesFromRawField (fields : BerValue list) : (int * string 
     | Some bytes -> parseRawEtypes bytes
 
 
-let internal extractEtypesFromPaData (paData : BerValue) : (int * string option) list =
+let extractEtypesFromPaData (paData : BerValue) : (int * string option) list =
     match paData with
     | BerSequence fields ->
         let paType =
@@ -333,8 +346,8 @@ let private buildPreAuthAsReq
 ///
 /// Build the initial (pre-auth discovery) AS-REQ.
 /// The nonce is random; for deterministic testing use buildInitialAsReqForProver.
-/// 
-let internal buildInitialAsReq (username : string) (realm : string) : byte array =
+///
+let buildInitialAsReq (username : string) (realm : string) : byte array =
     let now = DateTime.UtcNow
     let nonce = Random.Shared.Next(1, 2147483647)
     buildInitialAsReqWithParams username realm now nonce
@@ -345,13 +358,13 @@ let internal buildInitialAsReq (username : string) (realm : string) : byte array
 /// Only exposed via InternalsVisibleTo; the consumers are the AS-REQ wire pins
 /// (tests/Fauli.Tests/AsReqWirePins.fs), which need a fixed nonce for
 /// byte-stable pins.
-/// 
-let internal buildInitialAsReqForProver (username : string) (realm : string) (nonce : int) : byte array =
+///
+let buildInitialAsReqForProver (username : string) (realm : string) (nonce : int) : byte array =
     let now = DateTime.UtcNow
     buildInitialAsReqWithParams username realm now nonce
 
 
-let internal buildAsReqWithPreAuth (username : string) (realm : string) (key : Key) (now : DateTime) : Result<byte array, AuthError> =
+let buildAsReqWithPreAuth (username : string) (realm : string) (key : Key) (now : DateTime) : Result<byte array, AuthError> =
     let nonce = Random.Shared.Next(1, 2147483647)
     buildPreAuthAsReq username realm key now nonce
 
@@ -361,8 +374,8 @@ let internal buildAsReqWithPreAuth (username : string) (realm : string) (key : K
 /// Only exposed via InternalsVisibleTo; the consumers are the AS-REQ wire pins
 /// (tests/Fauli.Tests/AsReqWirePins.fs), which need a fixed nonce for
 /// byte-stable pins.
-/// 
-let internal buildPreauthAsReqForProver (username : string) (realm : string) (key : Key) (now : DateTime) (nonce : int) : Result<byte array, AuthError> =
+///
+let buildPreauthAsReqForProver (username : string) (realm : string) (key : Key) (now : DateTime) (nonce : int) : Result<byte array, AuthError> =
     buildPreAuthAsReq username realm key now nonce
 
 
@@ -700,7 +713,7 @@ let private acquireTgt
     |> runTgtAcquisition
 
 
-let internal getTgt (kdcHost : string) (username : string) (password : string) (realm : string) : Result<TgtResult, AuthError> =
+let getTgt (kdcHost : string) (username : string) (password : string) (realm : string) : Result<TgtResult, AuthError> =
     try
         acquireTgt kdcHost username password realm None
     with
@@ -741,7 +754,7 @@ let private encodeCnameBytes (cname : BerValue) : byte array =
     | _ -> encodePrincipalName Fauli.Constants.Kerberos.NamePrincipal [| "" |]
 
 
-let internal buildTgsReq (tgtTicket : byte array) (sessionKey : Key) (spn : string) (realm : string) (crealm : string) (cname : BerValue) (now : DateTime) : Result<byte array, AuthError> =
+let buildTgsReq (tgtTicket : byte array) (sessionKey : Key) (spn : string) (realm : string) (crealm : string) (cname : BerValue) (now : DateTime) : Result<byte array, AuthError> =
     let nonce = Random.Shared.Next(1, 2147483647)
     let spnParts =
         match spn.Split('/') with
@@ -789,7 +802,7 @@ let internal buildTgsReq (tgtTicket : byte array) (sessionKey : Key) (spn : stri
 /// keytype yields None (no encEtype-style fallback); empty keyvalue
 /// accepted.
 ///
-let internal extractServiceKey
+let extractServiceKey
     (encTgsRepPart : BerValue)
     : Key option =
     let buildKeyFromTypes (keyType : int) (keyBytes : byte array) : Key =
@@ -895,7 +908,7 @@ let private acquireServiceTicket (kdcHost : string) (tgt : TgtResult) (spn : str
         | false -> finishServiceTicketAfterReply tgt rep
 
 
-let internal getServiceTicket (kdcHost : string) (tgt : TgtResult) (spn : string) (realm : string) : Result<ServiceTicketResult, AuthError> =
+let getServiceTicket (kdcHost : string) (tgt : TgtResult) (spn : string) (realm : string) : Result<ServiceTicketResult, AuthError> =
     try
         acquireServiceTicket kdcHost tgt spn realm
     with
@@ -918,10 +931,8 @@ let private acquireServiceTicketBytes (kdcHost : string) (tgt : TgtResult) (spn 
 
 
 ///
-/// <summary>
 /// Full Kerberos authentication: password → TGT → service ticket.
 /// Returns the service ticket bytes and the *service* session key (not the TGT key).
-/// </summary>
 ///
 let authenticateWithPassword (kdcHost : string) (username : string) (password : string) (realm : string) (spn : string) : Result<byte array * Key, AuthError> =
     match getTgt kdcHost username password realm with
@@ -934,7 +945,7 @@ let authenticateWithPassword (kdcHost : string) (username : string) (password : 
 /// Kerberos PrincipalName fields are context-tagged ([0] name-type, [1]
 /// name-string); dropping the context tags produces empty cnames in
 /// AP-REQ authenticators and the SMB acceptor rejects them.
-/// 
+///
 module private BerEncode =
     // BER lengths use the minimal DER long form (Wire.derLength): full
     // width above 65535, no 0x83-form omission, never truncated.
@@ -993,14 +1004,14 @@ module private BerEncode =
             bytes
 
 
-let internal berEncodeValue (v : BerValue) : byte array =
+let berEncodeValue (v : BerValue) : byte array =
     BerEncode.encode v
 
 
 ///
 /// GSS-API checksum flags for DCE-style mutual auth:
 /// CONF | INTEG | SEQUENCE | REPLAY | MUTUAL | DCE_STYLE
-/// 
+///
 let private gssSmbChecksumFlags = 0x103Eu
 
 
@@ -1039,8 +1050,8 @@ let private buildSmbAuthenticatorMutual (crealm : string) (cname : BerValue) (no
 ///   - no GSS checksum in Authenticator
 ///   - key usage 11
 /// Server returns STATUS_SUCCESS; SMB session key = ticket session key[0..15].
-/// 
-let internal buildApReq (ticketBytes : byte array) (sessionKey : Key) (crealm : string) (cname : BerValue) : Result<byte array, AuthError> =
+///
+let buildApReq (ticketBytes : byte array) (sessionKey : Key) (crealm : string) (cname : BerValue) : Result<byte array, AuthError> =
     let now = DateTime.UtcNow
     let authenticator = buildSmbAuthenticator crealm cname now
     match encryptBytes sessionKey KeyUsage.ApReqAuth authenticator with
@@ -1056,7 +1067,7 @@ let internal buildApReq (ticketBytes : byte array) (sessionKey : Key) (crealm : 
 /// The wired Kerberos bind path uses the plain AP-REQ; this path serves
 /// callers that request mutual authentication.
 ///
-let internal buildApReqMutual (ticketBytes : byte array) (sessionKey : Key) (crealm : string) (cname : BerValue) : Result<byte array, AuthError> =
+let buildApReqMutual (ticketBytes : byte array) (sessionKey : Key) (crealm : string) (cname : BerValue) : Result<byte array, AuthError> =
     let now = DateTime.UtcNow
     let authenticator = buildSmbAuthenticatorMutual crealm cname now
     match encryptBytes sessionKey KeyUsage.ApReqAuth authenticator with
@@ -1069,8 +1080,8 @@ let internal buildApReqMutual (ticketBytes : byte array) (sessionKey : Key) (cre
 ///
 /// Build a KRB-AP-REQ using domain-level types (ServiceSessionKey, ClientPrincipalName).
 /// This is the entry point for protocol handlers that don't import Kerberos internals.
-/// 
-let internal buildApReqFromDomain (ticketBytes : byte array) (sessionKey : ServiceSessionKey) (crealm : string) (clientName : ClientPrincipalName) : Result<byte array, AuthError> =
+///
+let buildApReqFromDomain (ticketBytes : byte array) (sessionKey : ServiceSessionKey) (crealm : string) (clientName : ClientPrincipalName) : Result<byte array, AuthError> =
     let (ServiceSessionKey (keyBytes, enctype)) = sessionKey
     let (ClientPrincipalName nameBytes) = clientName
     let key =

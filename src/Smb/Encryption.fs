@@ -2,18 +2,22 @@ module internal Fauli.Smb.Encryption
 
 
 open System
+
+
 open System.Security.Cryptography
+
+
 open System.Text
 
+
 open Fauli.Domain
+
+
 open Fauli.Smb.Signing
 
 
 ///
-/// <summary>
 /// Wire CipherId values from SMB2_ENCRYPTION_CAPABILITIES.
-/// </summary>
-///
 let cipherAes128Ccm = 0x0001us
 
 
@@ -27,26 +31,18 @@ let cipherAes256Gcm = 0x0004us
 
 
 ///
-/// <summary>
 /// SMB2_SESSION_FLAG_ENCRYPT_DATA on SESSION_SETUP response SessionFlags.
-/// </summary>
-///
 let sessionFlagEncryptData = 0x0001us
 
 
 ///
-/// <summary>
 /// SMB2_GLOBAL_CAP_ENCRYPTION on negotiate Capabilities.
-/// </summary>
-///
 let globalCapEncryption = 0x00000040u
 
 
 ///
-/// <summary>
 /// TRANSFORM_HEADER Flags: encrypted (SMB 3.1.1+).
 /// For SMB 3.0/3.0.2 the same 2-byte field carries EncryptionAlgorithm = AES128_CCM (0x0001).
-/// </summary>
 ///
 let transformFlagEncrypted = 0x0001us
 
@@ -61,10 +57,7 @@ type private TransformPacket =
 
 
 ///
-/// <summary>
 /// Map a negotiated CipherId to the domain cipher DU.
-/// </summary>
-///
 let cipherFromId (cipherId : uint16) : SmbCipher option =
     match cipherId with
     | id when id = cipherAes128Ccm -> Some Aes128Ccm
@@ -132,16 +125,13 @@ let private smb30Keys (ki : byte array) (bits : int) (keyLen : int) : Result<byt
 
 
 ///
-/// <summary>
 /// Derive C2S encryption key and S2C decryption key from the session key.
-///
 /// SMB 3.0 / 3.0.2:
 ///   EncryptionKey = KDF(SessionKey, "SMB2AESCCM\0", "ServerIn \0", L)
 ///   DecryptionKey = KDF(SessionKey, "SMB2AESCCM\0", "ServerOut\0", L)
 /// SMB 3.1.1:
 ///   EncryptionKey = KDF(SessionKey, "SMBC2SCipherKey\0", PreauthHash, L)
 ///   DecryptionKey = KDF(SessionKey, "SMBS2CCipherKey\0", PreauthHash, L)
-/// </summary>
 ///
 let deriveEncryptionKeys (dialect : Dialect) (sessionKey : byte array) (cipher : SmbCipher) (preauthHash : byte array option) : Result<byte array * byte array, AuthError> =
     let bits = keyBits cipher
@@ -171,10 +161,7 @@ let private deriveEncryption (dialect : Dialect) (sessionKey : byte array) (prea
 
 
 ///
-/// <summary>
 /// Build SmbEncryption state when the session requires (or enforces) encryption.
-/// </summary>
-///
 let tryBuildEncryption (dialect : Dialect) (sessionKey : byte array) (cipherId : uint16) (preauthHash : byte array option) (encryptData : bool) : Result<SmbEncryption option, AuthError> =
     match encryptData with
     | false -> None |> Ok
@@ -216,17 +203,15 @@ let private buildTransformHeaderSkeleton (nonce16 : byte array) (plainLen : int)
 /// AAD for AES-CCM/GCM: header bytes 20 through 51 (Nonce ||
 /// OriginalMessageSize || Reserved || Flags || SessionId). ProtocolId and
 /// Signature are not covered.
-/// 
+///
 let private transformAad (header : byte array) : byte array =
     Array.sub header 20 32
 
 
 ///
-/// <summary>
 /// Encrypt a full SMB2 message (header+body) into a TRANSFORM_HEADER packet.
 /// CCM uses an 11-byte nonce, GCM a 12-byte one; the tag depends on the
 /// nonce length, so the suites are not interchangeable here.
-/// </summary>
 ///
 let encryptSmbMessage (encryption : SmbEncryption) (sessionId : uint64) (plainSmb2 : byte array) : byte array =
     let nLen = nonceLength encryption.Cipher
@@ -259,10 +244,7 @@ let encryptSmbMessage (encryption : SmbEncryption) (sessionId : uint64) (plainSm
 
 
 ///
-/// <summary>
 /// True when the NetBIOS payload is an encrypted transform (0xFD 'SMB').
-/// </summary>
-///
 let isTransformPacket (data : byte array) : bool =
     match data.Length >= 4 with
     | false -> false
@@ -310,10 +292,8 @@ let private decryptCiphertext (encryption : SmbEncryption) (parsed : TransformPa
 
 
 ///
-/// <summary>
 /// Decrypt a TRANSFORM_HEADER packet back to the plain SMB2 message.
 /// AesCcm/AesGcm raise CryptographicException on tag mismatch (wrong key or tamper).
-/// </summary>
 ///
 let decryptSmbMessage (encryption : SmbEncryption) (transformPacket : byte array) : Result<byte array, AuthError> =
     match parseTransform encryption.Cipher transformPacket with

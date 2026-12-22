@@ -3,14 +3,12 @@ module internal Fauli.ServiceDiscovery
 
 open System
 
+
 open Fauli.Domain
 
 
 ///
-/// <summary>
 /// Map ConnectionType to its Kerberos SPN prefix.
-/// </summary>
-///
 let spnPrefixFor (connectionType : ConnectionType) : SpnPrefix =
     match connectionType with
     | SMB -> SpnCifs
@@ -54,12 +52,10 @@ let private expandHostToFqdn (hostStr : string) (realmStr : string) : string =
 
 
 ///
-/// <summary>
 /// Build a Kerberos SPN string from prefix, host, and realm.
 /// Format: <prefix>/<hostname>.<realm>[:<port>]
 /// If host is already FQDN and ends with the realm, use it as-is.
 /// Bare IP addresses are left unchanged (callers should prefer FQDN session hosts for Kerberos).
-/// </summary>
 ///
 let buildSpn (prefix : SpnPrefix) (host : Host) (realm : KerberosRealm) : string =
     let (Host hostStr) = host
@@ -69,19 +65,13 @@ let buildSpn (prefix : SpnPrefix) (host : Host) (realm : KerberosRealm) : string
 
 
 ///
-/// <summary>
 /// Construct a ServiceName from ConnectionType, Host, and KerberosRealm.
-/// </summary>
-///
 let serviceNameFor (connectionType : ConnectionType) (host : Host) (realm : KerberosRealm) : ServiceName =
     buildSpn (spnPrefixFor connectionType) host realm |> ServiceName
 
 
 ///
-/// <summary>
 /// Try to extract the domain from a UPN-style username (user@domain).
-/// </summary>
-///
 let tryExtractFromUpn (userName : UserName) : DomainName option =
     let (UserName name) = userName
     match name.Split('@') with
@@ -91,10 +81,7 @@ let tryExtractFromUpn (userName : UserName) : DomainName option =
 
 
 ///
-/// <summary>
 /// Try to extract the domain from a down-level logon name (DOMAIN\user).
-/// </summary>
-///
 let tryExtractFromDownLevel (userName : UserName) : DomainName option =
     let (UserName name) = userName
     match name.Split('\\') with
@@ -104,10 +91,8 @@ let tryExtractFromDownLevel (userName : UserName) : DomainName option =
 
 
 ///
-/// <summary>
 /// Extract domain material embedded in the username, if any.
 /// Priority: UPN (user@domain) then down-level (DOMAIN\user).
-/// </summary>
 ///
 let tryExtractDomainFromUserName (userName : UserName) : DomainName option =
     match tryExtractFromUpn userName with
@@ -124,12 +109,10 @@ let private domainFromUserNameOption (userName : UserName option) : DomainName o
 
 
 ///
-/// <summary>
 /// Kerberos/NTLM principal short name: strip UPN or down-level domain qualifiers.
 ///   Administrator@AD-LAB.LOCAL → Administrator
 ///   AD-LAB\Administrator       → Administrator
 ///   Administrator              → Administrator
-/// </summary>
 ///
 let principalNameFromUserName (userName : UserName) : string =
     let (UserName name) = userName
@@ -151,11 +134,9 @@ let private domainFromFqdnParts (parts : string array) : DomainName option =
 
 
 ///
-/// <summary>
 /// Try to extract the domain from a fully-qualified hostname.
 /// Handles both 2-part (host.domain) and 3+ part (host.sub.domain.tld) FQDNs.
 /// Bare IPs are rejected (not domains).
-/// </summary>
 ///
 let tryExtractFromFqdn (host : Host) : DomainName option =
     let (Host hostStr) = host
@@ -165,10 +146,8 @@ let tryExtractFromFqdn (host : Host) : DomainName option =
 
 
 ///
-/// <summary>
 /// Resolve a DomainName from the authentication request context.
 /// Tries credential-borne domain first (UPN / down-level), then host FQDN.
-/// </summary>
 ///
 let resolveDomain (userName : UserName option) (host : Host) : Result<DomainName, AuthError> =
     match domainFromUserNameOption userName, tryExtractFromFqdn host with
@@ -193,11 +172,9 @@ let private realmFromSingleLabelHost (hostStr : string) : Result<KerberosRealm, 
 
 
 ///
-/// <summary>
 /// Derive a Kerberos realm from the authenticating host FQDN only.
 /// In AD environments, the realm is the DNS domain name (uppercase).
 /// Bare IPs and single-label hosts without a domain suffix fail.
-/// </summary>
 ///
 let deriveRealm (host : Host) : Result<KerberosRealm, AuthError> =
     match tryExtractFromFqdn host with
@@ -208,12 +185,10 @@ let deriveRealm (host : Host) : Result<KerberosRealm, AuthError> =
 
 
 ///
-/// <summary>
 /// Resolve Kerberos realm with credential-first priority:
 ///   1. Domain embedded in the username (UPN or DOMAIN\user)
 ///   2. Domain derived from the authenticating host FQDN
 /// This is the path for password-based Kerberos when the KDC may be addressed by IP.
-/// </summary>
 ///
 let resolveRealm (userName : UserName option) (host : Host) : Result<KerberosRealm, AuthError> =
     match domainFromUserNameOption userName with
@@ -222,10 +197,8 @@ let resolveRealm (userName : UserName option) (host : Host) : Result<KerberosRea
 
 
 ///
-/// <summary>
 /// Resolve Kerberos realm from a TGT's client realm, falling back to the host FQDN.
 /// Ticket material is authoritative when present — kirbi/ccache already carry crealm.
-/// </summary>
 ///
 let resolveRealmFromTgtCrealm (crealm : string option) (host : Host) : Result<KerberosRealm, AuthError> =
     match crealm with

@@ -2,6 +2,8 @@ module internal Fauli.Kerberos.Parsing
 
 
 open System
+
+
 open Fauli.Wire
 
 
@@ -267,10 +269,7 @@ let parseBer (data : byte array) : BerValue =
 
 
 ///
-/// <summary>
 /// Structural converters. None when the BER value is the wrong shape.
-/// </summary>
-///
 let asInteger (v : BerValue) : int option =
     match v with
     | BerInteger n -> Some n
@@ -309,10 +308,7 @@ let atIndex (items : BerValue list) (idx : int) : BerValue option =
 
 
 ///
-/// <summary>
 /// Find a context-tagged value by its tag number (handles optional fields correctly)
-/// </summary>
-///
 let contextAt (items : BerValue list) (tag : int) : BerValue option =
     items
     |> List.tryPick (fun item ->
@@ -328,10 +324,7 @@ let parseOctetStringContent (v : BerValue) : BerValue =
 
 
 ///
-/// <summary>
 /// Get the top-level APPLICATION tag number
-/// </summary>
-///
 let applicationTag (data : byte array) : int =
     match parseTag { data = data; pos = 0 } with
     | Error _ -> -1
@@ -368,12 +361,10 @@ let private extractErrorText (fields : BerValue list) : string option =
 
 
 ///
-/// <summary>
 /// KRB-ERROR fields by context tag:
 /// [0] pvno, [1] msg-type, [2] ctime (opt), [3] cusec (opt),
 /// [4] stime, [5] susec, [6] error-code, [7] crealm (opt),
 /// [8] cname (opt), [9] realm, [10] sname, [11] e-text (opt), [12] e-data (opt)
-/// </summary>
 ///
 let decodeKrbError (data : byte array) : int * string option =
     match parseBer data with
@@ -442,7 +433,7 @@ let private extractSnameParts (snFields : BerValue list) : byte array =
 
 ///
 /// Integer under a context tag, or a default when missing.
-let internal integerAtOr (fields : BerValue list) (tag : int) (defaultValue : int) : int =
+let integerAtOr (fields : BerValue list) (tag : int) (defaultValue : int) : int =
     match contextAt fields tag with
     | Some v -> defaultArg (asInteger v) defaultValue
     | None -> defaultValue
@@ -458,7 +449,7 @@ let private generalStringAtOrEmpty (fields : BerValue list) (tag : int) : string
 
 ///
 /// OCTET STRING under a context tag, or empty when missing.
-let internal octetStringAtOrEmpty (fields : BerValue list) (tag : int) : byte array =
+let octetStringAtOrEmpty (fields : BerValue list) (tag : int) : byte array =
     match contextAt fields tag with
     | Some v -> defaultArg (asOctetString v) [||]
     | None -> [||]
@@ -499,10 +490,8 @@ let private encodeTicketFromFields (ticketFields : BerValue list) : byte array o
 
 
 ///
-/// <summary>
 /// Extract the raw ticket bytes from KDC-REP.
 /// Re-encodes the ticket from parsed BER values back to wire format.
-/// </summary>
 ///
 let extractTicketBytes (rep : BerValue) : byte array option =
     match rep with
@@ -514,10 +503,8 @@ let extractTicketBytes (rep : BerValue) : byte array option =
 
 
 ///
-/// <summary>
 /// KDC-REP: [0] pvno, [1] msg-type, [2] padata (opt), [3] crealm,
 /// [4] cname, [5] ticket, [6] enc-part
-/// </summary>
 ///
 let extractEncPart (rep : BerValue) : BerValue option =
     match rep with
@@ -562,10 +549,7 @@ let private tryParsePaDataSequence (v : BerValue) : BerValue list =
 
 
 ///
-/// <summary>
 /// KRB-ERROR: [12] e-data contains PA-DATA sequence
-/// </summary>
-///
 let extractPaDataFromError (data : byte array) : BerValue list =
     match parseBer data with
     | BerSequence fields ->
@@ -585,10 +569,7 @@ let private extractGeneralizedTimeValue (v : BerValue) : DateTime option =
 
 
 ///
-/// <summary>
 /// Extract stime [4] from KRB-ERROR for clock skew correction
-/// </summary>
-///
 let extractStimeFromKrbError (data : byte array) : DateTime option =
     match parseBer data with
     | BerSequence fields ->

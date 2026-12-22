@@ -3,13 +3,16 @@ module internal Fauli.Ntlm.Auth
 
 open System
 
+
 open Fauli.Ntlm.Encoding
+
+
 open Fauli.Ntlm.Crypto
 
 
 ///
 /// Build the AUTHENTICATE_MESSAGE (Type 3) from the computed response.
-let internal buildAuthenticateMessage (negotiateFlags : uint32) (ntlmV2Resp : NtlmV2Response) (negotiateMsg : byte array) (challengeMsg : byte array) (domain : string) (username : string) (workstation : string) : byte array =
+let buildAuthenticateMessage (negotiateFlags : uint32) (ntlmV2Resp : NtlmV2Response) (negotiateMsg : byte array) (challengeMsg : byte array) (domain : string) (username : string) (workstation : string) : byte array =
     let authMsg =
         encodeAuthenticateMessage
             { negotiateFlags = negotiateFlags

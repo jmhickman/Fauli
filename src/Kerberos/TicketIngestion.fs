@@ -4,9 +4,17 @@ open System
 
 
 open Fauli.Domain
+
+
 open Fauli.Kerberos.Parsing
+
+
 open Fauli.Kerberos.Auth
+
+
 open Fauli.Kerberos.Encryption
+
+
 open Fauli.Wire
 
 
@@ -91,7 +99,7 @@ let private generalStringAt (items : BerValue list) (tag : int) : string option 
 ///
 /// Parse a PrincipalName from BER (RFC 4120 §7.5.1).
 /// [0] name-type (Int32), [1] name-string (SEQUENCE OF KerberosString)
-/// 
+///
 let private parsePrincipalName (items : BerValue list) : string list =
     match sequenceAt items 1 with
     | None -> []
@@ -151,7 +159,7 @@ let private findTgtInKirbi (creds : KirbiCredInfo list) : Result<KirbiCredInfo, 
 ///
 /// Parse one KrbCredInfo from BER (RFC 4120 §5.5).
 /// Ticket bytes are paired later from the KRB-CRED tickets field.
-/// 
+///
 let private parseKrbCredInfo (items : BerValue list) : KirbiCredInfo option =
     let clientName =
         match sequenceAt items 2 with
@@ -323,10 +331,7 @@ let private parseKirbiFromCredSequence (rawData : byte array) (fields : BerValue
 
 
 ///
-/// <summary>
 /// Parse a .kirbi file (KRB-CRED, APPLICATION 22) and extract the TGT credential.
-/// </summary>
-///
 let parseKirbi (rawData : byte array) : Result<KirbiCredInfo, TicketParseError> =
     try
         match rawData.Length < 4 with
@@ -652,10 +657,7 @@ let private parseCcacheVersioned (rawData : byte array) : Result<CcacheCredentia
 
 
 ///
-/// <summary>
 /// Parse a .ccache file (MIT credential cache, version 4) and extract the TGT credential.
-/// </summary>
-///
 let parseCcache (rawData : byte array) : Result<CcacheCredential, TicketParseError> =
     match rawData.Length < 6 with
     | true -> InvalidCcacheFormat |> Error
@@ -773,7 +775,7 @@ let private writeCredentialTimestamps (w : CcacheWriter) (tgt : TgtResult) : uni
 
 ///
 /// Serialize a TgtResult back to a .ccache v4 byte array.
-let internal writeCcache (tgt : TgtResult) : byte array =
+let writeCcache (tgt : TgtResult) : byte array =
     let w = createCcacheWriter ()
     let crealm = defaultArg tgt.crealm "UNKNOWN"
     let principalName = defaultArg (List.tryHead (cnameComponentsFromTgt tgt)) "unknown"
@@ -853,7 +855,7 @@ let private continueAfterCcacheParse (parsed : Result<CcacheCredential, TicketPa
 
 ///
 /// Parse a .kirbi file and extract the TGT as a TgtResult.
-let internal extractTgtFromKirbi (rawData : byte array) : Result<TgtResult, AuthError> =
+let extractTgtFromKirbi (rawData : byte array) : Result<TgtResult, AuthError> =
     rawData
     |> parseKirbi
     |> continueAfterKirbiParse
@@ -861,7 +863,7 @@ let internal extractTgtFromKirbi (rawData : byte array) : Result<TgtResult, Auth
 
 ///
 /// Parse a .ccache file and extract the TGT as a TgtResult.
-let internal extractTgtFromCcache (rawData : byte array) : Result<TgtResult, AuthError> =
+let extractTgtFromCcache (rawData : byte array) : Result<TgtResult, AuthError> =
     rawData
     |> parseCcache
     |> continueAfterCcacheParse

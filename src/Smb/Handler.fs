@@ -2,17 +2,38 @@ module internal Fauli.Smb.Handler
 
 
 open System
+
+
 open System.Net.Sockets
 
+
 open Fauli.Domain
+
+
 open Fauli.Kerberos.Auth
+
+
 open Fauli.GssApi
+
+
 open Fauli.Ntlm.Auth
+
+
 open Fauli.Ntlm.Encoding
+
+
 open Fauli.Ntlm.Crypto
+
+
 open Fauli.Ntlm.Spnego
+
+
 open Fauli.Smb.Signing
+
+
 open Fauli.Smb.Encryption
+
+
 open Fauli.Wire
 
 
@@ -81,10 +102,8 @@ type private NtlmSetup =
 
 ///
 /// Concatenate two byte arrays.
-
-
-///
 /// SMB2 protocol identifier: "SMB" + 0xFE.
+///
 let private smb2ProtocolId : byte array = Fauli.Constants.smb2ProtocolId  // 0xFE + "SMB"
 
 
@@ -107,13 +126,13 @@ let private ntStatusMoreProcessing = 0xC0000016u
 /// SMB 3.1.1 preauth integrity chain ([MS-SMB2]):
 ///   H0 = 64 zero bytes
 ///   H' = SHA-512(H || message) for each negotiate/session-setup message in order.
-/// 
+///
 let private preauthUpdate (current : byte array) (message : byte array) : byte array =
     use sha512 = Security.Cryptography.SHA512.Create()
     sha512.ComputeHash(Array.append current message)
 
 
-let internal preauthZero : byte array = Array.zeroCreate<byte> 64
+let preauthZero : byte array = Array.zeroCreate<byte> 64
 
 
 ///
@@ -122,7 +141,7 @@ let internal preauthZero : byte array = Array.zeroCreate<byte> 64
 /// `hash |> foldPreauth message` silently reverses the arguments and
 /// computes SHA512(message || hash), deriving different keys.
 ///
-let internal foldPreauth (hash : byte array) (message : byte array) : byte array =
+let foldPreauth (hash : byte array) (message : byte array) : byte array =
     preauthUpdate hash message
 
 
@@ -159,8 +178,8 @@ let private fillSmb2Header (command : uint16) (messageId : uint64) (sessionId : 
 ///
 /// Build an SMB2 header with Windows-like defaults (not minimal third-party profile).
 /// ProcessId 0xFEFF and non-zero CreditRequest match common Windows SMB2 clients.
-/// 
-let internal buildSmb2Header (command : uint16) (messageId : uint64) (sessionId : uint64) (treeId : uint32) (creditCharge : uint16) : byte array =
+///
+let buildSmb2Header (command : uint16) (messageId : uint64) (sessionId : uint64) (treeId : uint32) (creditCharge : uint16) : byte array =
     Array.zeroCreate<byte> 64
     |> fillSmb2Header command messageId sessionId treeId creditCharge
 
@@ -173,7 +192,7 @@ let private parseSmb2Status (header : byte array) : uint32 =
 
 ///
 /// Wrap data in a NetBIOS Session Message header (type=0x00, 3-byte big-endian length).
-let internal wrapNetbiosMessage (data : byte array) : byte array =
+let wrapNetbiosMessage (data : byte array) : byte array =
     let len = data.Length
     [|[| 0x00uy; byte (len >>> 16); byte (len >>> 8 &&& 0xFF); byte (len &&& 0xFF) |]; data|]
     |> Array.concat
@@ -214,10 +233,8 @@ let private classifyNetbiosHeader (header : byte array) : NetbiosFrame =
 
 
 ///
-/// <summary>
 /// Read a NetBIOS Session Message from the stream: 4-byte header, then payload.
 /// Strips the NetBIOS framing. Keep-alives and any other non-message type are skipped.
-/// </summary>
 ///
 let rec internal readNetbiosMessage (stream : NetworkStream) : byte array =
     match classifyNetbiosHeader (readExact stream 4) with
@@ -234,7 +251,7 @@ let private readRawResponse (stream : NetworkStream) : byte array =
 ///
 /// Send raw SMB data (NetBIOS-wrapped) on the session NetworkStream and read one response.
 /// One NetworkStream per connection — never create a second stream on the same socket.
-/// 
+///
 let private sendRaw (stream : NetworkStream) (data : byte array) : byte array =
     let wrapped = wrapNetbiosMessage data
     stream.Write(wrapped, 0, wrapped.Length)
@@ -269,7 +286,6 @@ let private buildPreauthContext () : byte array =
     negotiationContext 0x0001us data
 
 
-///
 ///
 /// SMB2_ENCRYPTION_CAPABILITIES context: offers AES-128-GCM then
 /// AES-128-CCM. Servers select from the offered list, so omitting GCM
@@ -321,7 +337,7 @@ let private buildNegotiateContexts () : byte array =
 /// Build an SMB2 NEGOTIATE body for a preferred dialect. A pinned dialect
 /// is offered alone; capabilities and negotiate contexts follow a
 /// Windows-like client profile.
-/// 
+///
 let private buildSmbNegotiateBody (preferred : SmbDialect) : byte array =
     let clientGuid = Guid.NewGuid().ToByteArray()
     let dialectCode = smbDialectCode preferred
@@ -392,7 +408,7 @@ let private encryptionCapabilitiesContext = 0x0002us
 /// returns the selected cipher first and the client uses it as offered;
 /// client-side re-preferencing can pick a cipher the server did not arm.
 ///
-let internal firstCipherAt (response : byte array) (dataStart : int) : uint16 option =
+let firstCipherAt (response : byte array) (dataStart : int) : uint16 option =
     let count = int (BitConverter.ToUInt16(response, dataStart))
     let ids =
         [ for i in 0 .. count - 1 ->
@@ -477,7 +493,7 @@ let private parseCipherFrom311Body (response : byte array) (hasEncryption : bool
 ///
 /// Parse CipherId from SMB 3.1.1 negotiate response contexts (type 2 = ENCRYPTION_CAPABILITIES).
 /// Falls back to AES-128-CCM when the server advertises GLOBAL_CAP_ENCRYPTION but no context.
-/// 
+///
 let private parseNegotiatedCipherId (response : byte array) (dialect : uint16) (capabilities : uint32) : uint16 =
     let hasEncryption = capabilities &&& globalCapEncryption <> 0u
     match dialect with
@@ -535,7 +551,7 @@ let private parseNegotiateResponse (client : TcpClient) (stream : NetworkStream)
 ///   StructureSize(2) + Flags(1) + SecurityMode(1) + Capabilities(4) + Channel(4) +
 ///   SecurityBufferOffset(2) + SecurityBufferLength(2) + PreviousSessionId(8) = 24 bytes before Buffer
 /// Then Buffer (variable), aligned to the offset specified by SecurityBufferOffset.
-/// 
+///
 let private buildSessionSetupRequest (securityBlob : byte array) (sessionId : uint64) (securityMode : byte) : byte array =
     let structureSize = uint16ToLe 0x19us // 25 per MS-SMB2
     let securityBufferLength = uint16ToLe (uint16 securityBlob.Length)
@@ -595,7 +611,7 @@ let private toSigningDialect (dialectCode : uint16) : Dialect =
 /// (RejectUnencryptedAccess-class servers require encrypted SMB3 sessions).
 /// Note: some Windows builds advertise the cipher only via NEGOTIATE_CONTEXT and
 /// leave GLOBAL_CAP_ENCRYPTION clear on the response Capabilities field.
-/// 
+///
 let private sessionRequiresEncryption (dialect : uint16) (_capabilities : uint32) (cipherId : uint16) (sessionFlags : uint16) : bool =
     let flagSet = sessionFlags &&& sessionFlagEncryptData <> 0us
     let smb3 =
@@ -653,7 +669,7 @@ let private finalizeSessionState (state : SmbNegotiateState) (values : SessionFi
 ///
 /// Open a TCP connection to the SMB server on port 445.
 /// Returns a connected TcpClient whose GetStream() is the sole I/O channel for the session.
-/// 
+///
 let private openSmbConnection (host : Host) : Result<TcpClient, AuthError> =
     let (Host hostStr) = host
     
@@ -672,7 +688,7 @@ let private openSmbConnection (host : Host) : Result<TcpClient, AuthError> =
 ///
 /// Perform SMB 2.x dialect negotiation for a preferred dialect.
 /// Direct SMB2 NEGOTIATE on 445; SESSION_SETUP uses MessageId=1.
-/// 
+///
 let private negotiateDialects (client : TcpClient) (preferred : SmbDialect) : Result<SmbNegotiateState, AuthError> =
     let preferredCode = smbDialectCode preferred
     let stream = client.GetStream()
@@ -704,7 +720,7 @@ let private buildSmbKerberosToken (authParams : KerberosTicketParams) : Result<b
 /// the session's encryption keys. Sending a TRANSFORM on a session whose
 /// keys were never armed makes the server close the connection.
 ///
-let internal sessionSecurityMode (encryptRequested : bool) : byte =
+let sessionSecurityMode (encryptRequested : bool) : byte =
     if encryptRequested then 0x03uy else 0x01uy
 
 
@@ -797,10 +813,7 @@ let private smbKerberosSessionSetup (state : SmbNegotiateState) (authParams : Ke
 
 
 ///
-/// <summary>
 /// Windows-like NTLMSSP Type1 flag set for the SMB transport.
-/// </summary>
-///
 let smbNtlmType1Flags : uint32 =
     NtlmFlags.NegotiateUnicode
     ||| NtlmFlags.NegotiateOem
@@ -823,7 +836,7 @@ let smbNtlmType1Flags : uint32 =
 /// are the intersection of the Type2 challenge flags with this Type1 set,
 /// the same rule LDAP uses; the workstation fallback is SMB's own.
 ///
-let internal smbNtlmSpnegoPolicy : NtlmSpnegoPolicy =
+let smbNtlmSpnegoPolicy : NtlmSpnegoPolicy =
     { type1Flags = smbNtlmType1Flags
       type3Flags = (fun challengeFlags -> challengeFlags &&& smbNtlmType1Flags)
       workstationFallback = "DESKTOP-HRMDRV" }
@@ -950,7 +963,7 @@ let private authMethodFromParams (authParams : ProtocolHandlerParams) : Authenti
 /// Wrap the authenticated SMB session into an AuthenticatedResponse.
 /// At this point no tree has been connected; the caller will perform
 /// TREE_CONNECT and all further operations using the SessionId.
-/// 
+///
 let private wrapSmbResponse (session : SmbSession) (authParams : ProtocolHandlerParams) : AuthenticatedResponse =
     let sid = SessionId (string session.SessionId)
     { connection = AuthSmb session
@@ -1045,8 +1058,8 @@ let private continueAfterOpen (preferred : SmbDialect) (encryptRequested : bool)
 /// Returns AuthSmb (SmbSession). No tree connect — Fauli hands off here.
 /// When the server requires encryption (RejectUnencryptedAccess / SessionFlags.ENCRYPT_DATA),
 /// SmbSession.Encryption is populated on the returned session.
-/// 
-let internal handleSmbWithDialect (host : Host) (encryptRequested : bool) (authParams : ProtocolHandlerParams) (preferred : SmbDialect) : Result<AuthenticatedResponse, AuthError> =
+///
+let handleSmbWithDialect (host : Host) (encryptRequested : bool) (authParams : ProtocolHandlerParams) (preferred : SmbDialect) : Result<AuthenticatedResponse, AuthError> =
     match prebuiltKerberosSessionSetup encryptRequested authParams with
     | Error e -> e |> Error
     | Ok prebuilt ->
@@ -1058,6 +1071,6 @@ let internal handleSmbWithDialect (host : Host) (encryptRequested : bool) (authP
 /// Establish an authenticated SMB session.
 /// Defaults to SMB 3.1.1 so encryption-capable dialects are preferred when the
 /// server has RejectUnencryptedAccess (or otherwise requires SMB3 encryption).
-/// 
-let internal handleSmb (host : Host) (encryptRequested : bool) (authParams : ProtocolHandlerParams) : Result<AuthenticatedResponse, AuthError> =
+///
+let handleSmb (host : Host) (encryptRequested : bool) (authParams : ProtocolHandlerParams) : Result<AuthenticatedResponse, AuthError> =
     handleSmbWithDialect host encryptRequested authParams Smb311

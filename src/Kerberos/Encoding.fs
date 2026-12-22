@@ -1,13 +1,17 @@
 ///
 /// Hand-rolled BER/DER encoder for Kerberos wire format (RFC 4120 / RFC 4506).
 /// Kerberos uses BER encoding over UDP/TCP to port 88.
-///
 /// KEY RULE: All explicit context tags in Kerberos ASN.1 are CONSTRUCTED — they wrap inner tags.
+///
 module internal Fauli.Kerberos.Encoding
 
 
 open System
+
+
 open System.Text
+
+
 open Fauli.Wire
 
 
@@ -113,10 +117,8 @@ let encodeSequenceOf (childEncoder : 'a -> byte array) (items : 'a array) : byte
 
 
 ///
-/// <summary>
 /// Encode a BIT STRING with the given flag positions set.
 /// BER convention: bit 0 is the MSB of the first octet.
-/// </summary>
 ///
 let encodeBitString (flagPositions : int list) : byte array =
     let byteCount =
@@ -182,10 +184,7 @@ let encodeEncryptionKey (keyType : int) (keyValue : byte array) : byte array =
 
 
 ///
-/// <summary>
 /// Checksum ::= SEQUENCE { cksumtype [0] Int32, checksum [1] OCTET STRING }
-/// </summary>
-///
 let encodeChecksum (cksumtype : int) (checksum : byte array) : byte array =
     encodeSequence
         [| encodeContextConstructed 0 (encodeInteger cksumtype)
@@ -193,10 +192,7 @@ let encodeChecksum (cksumtype : int) (checksum : byte array) : byte array =
 
 
 ///
-/// <summary>
 /// RFC 4121 §4.1.1 GSS-API checksum body
-/// </summary>
-///
 let encodeGssApiChecksumBody (flags : uint32) : byte array =
     concatMany [| BitConverter.GetBytes 16u
                   Array.zeroCreate<byte> 16
@@ -269,13 +265,11 @@ let private encodeAdditionalTicketsField (tickets : byte array array) : byte arr
 
 
 ///
-/// <summary>
 /// Encode KDC-REQ-BODY
 /// [0] kdc-options, [1] cname (opt), [2] realm, [3] sname (opt),
 /// [4] from (opt), [5] till (opt), [6] rtime (opt), [7] nonce,
 /// [8] etype, [9] addresses (opt), [10] enc-authorization-data (opt),
 /// [11] additional-tickets (opt)
-/// </summary>
 ///
 let encodeKdcReqBody : EncodeKdcReqBody = fun body ->
     encodeSequence
@@ -291,10 +285,8 @@ let encodeKdcReqBody : EncodeKdcReqBody = fun body ->
 
 
 ///
-/// <summary>
 /// Encode KDC-REQ (base for AS-REQ and TGS-REQ)
 /// All EXPLICIT tags in Kerberos are constructed (wrap inner tag).
-/// </summary>
 ///
 let encodeKdcReq (msgType : int) (padata : byte array array option) (reqBody : byte array) : byte array =
     encodeSequence
@@ -314,10 +306,7 @@ let encodeTgsReq (kdcReq : byte array) : byte array =
 
 
 ///
-/// <summary>
 /// Encode Ticket: [APPLICATION 1]
-/// </summary>
-///
 let encodeTicket tktVno realm sname encPart : byte array =
     let content =
         encodeSequence
@@ -329,10 +318,7 @@ let encodeTicket tktVno realm sname encPart : byte array =
 
 
 ///
-/// <summary>
 /// Encode AP-REQ: [APPLICATION 14]
-/// </summary>
-///
 let encodeApReq apOptions ticket authenticator : byte array =
     let content =
         encodeSequence
@@ -353,10 +339,7 @@ let private encodeSeqNumberField (seqNumber : int) : byte array =
 
 
 ///
-/// <summary>
 /// Encode Authenticator: [APPLICATION 2]
-/// </summary>
-///
 let encodeAuthenticator : EncodeAuthenticator = fun auth ->
     encodeApplicationConstructed 2
         (encodeSequence

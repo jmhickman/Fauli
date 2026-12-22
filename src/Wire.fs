@@ -11,10 +11,7 @@ open System
 
 
 ///
-/// <summary>
 /// Concatenate two byte arrays.
-/// </summary>
-///
 let concat2 (a : byte array) (b : byte array) : byte array =
     let result = Array.zeroCreate<byte> (a.Length + b.Length)
     Array.Copy(a, 0, result, 0, a.Length)
@@ -23,10 +20,7 @@ let concat2 (a : byte array) (b : byte array) : byte array =
 
 
 ///
-/// <summary>
 /// Concatenate multiple byte arrays.
-/// </summary>
-///
 let concatMany (arrays : byte array array) : byte array =
     let result = Array.zeroCreate<byte> (arrays |> Array.sumBy Array.length)
     let rec copyLoop idx offset =
@@ -40,10 +34,8 @@ let concatMany (arrays : byte array array) : byte array =
 
 
 ///
-/// <summary>
 /// DER definite-length encoding: short form below 128, minimal long form
 /// (leading zeros stripped) above.
-/// </summary>
 ///
 let derLength (len : int) : byte array =
     match len < 128 with
@@ -58,20 +50,14 @@ let derLength (len : int) : byte array =
 
 
 ///
-/// <summary>
 /// Single-byte DER tag (tag number below 31).
-/// </summary>
-///
 let derTag (tagClass : int) (constructed : bool) (tagNumber : int) : byte array =
     let constructionBit = match constructed with | true -> 0x20 | false -> 0
     [| byte (tagClass <<< 6 ||| constructionBit ||| tagNumber) |]
 
 
 ///
-/// <summary>
 /// Tag-length-value with a pre-encoded tag.
-/// </summary>
-///
 let derTlv (tag : byte array) (value : byte array) : byte array =
     concatMany [| tag; derLength value.Length; value |]
 
@@ -128,7 +114,6 @@ let readUint32Le (arr : byte array) (offset : int) : uint32 =
 // ---------------------------------------------------------------------------
 // Policy-parameterized definite-length decode.
 // ---------------------------------------------------------------------------
-
 ///
 /// Handling of the BER indefinite-length marker 0x80.
 type IndefiniteStance =
@@ -165,12 +150,10 @@ type LengthError =
 
 
 ///
-/// <summary>
 /// BER-side policy (Kerberos Parsing and ccache/kirbi TicketIngestion):
 /// indefinite 0x80 reads as length 0, zero-octet long forms read as length
 /// 0, any octet count up to 15 accepted, truncated length bytes are the
 /// only failure. The nibble mask is not the X.690 rule.
-/// </summary>
 ///
 let lenientBer : LengthPolicy =
     { Indefinite = AcceptAsZero
@@ -180,12 +163,10 @@ let lenientBer : LengthPolicy =
 
 
 ///
-/// <summary>
 /// Strict DER policy (Ldap): indefinite 0x80 rejected, zero-octet long forms
 /// rejected, long-form octet counts limited to 1..4, truncated length bytes
 /// rejected. The count comes from the low 7 bits per X.690; leading bytes
 /// 0x91..0x94 through 0xF1..0xF4 are rejected as oversized counts.
-/// </summary>
 ///
 let strictDer : LengthPolicy =
     { Indefinite = Reject
@@ -195,10 +176,8 @@ let strictDer : LengthPolicy =
 
 
 ///
-/// <summary>
 /// Long-form octet count declared by the first length byte under the policy's
 /// mask.
-/// </summary>
 ///
 let lengthOctetCount (policy : LengthPolicy) (lenFirst : int) : int =
     match policy.OctetCountMask with
@@ -207,10 +186,8 @@ let lengthOctetCount (policy : LengthPolicy) (lenFirst : int) : int =
 
 
 ///
-/// <summary>
 /// Decode a definite length at pos (the length byte itself), honoring the
 /// policy. Returns (contentLength, contentStartPos) or a LengthError.
-/// </summary>
 ///
 let decodeLength (policy : LengthPolicy) (data : byte array) (pos : int) : Result<int * int, LengthError> =
     let foldOctets (start : int) (count : int) : int =
@@ -249,7 +226,7 @@ let decodeLength (policy : LengthPolicy) (data : byte array) (pos : int) : Resul
 /// Computation expression for sequential fallible operations sharing one
 /// error channel inside a step body.
 ///
-type internal ResultBuilder() =
+type ResultBuilder() =
     member _.Bind(x : Result<'a, 'e>, f : 'a -> Result<'b, 'e>) : Result<'b, 'e> =
         match x with
         | Error e -> e |> Error
@@ -260,4 +237,4 @@ type internal ResultBuilder() =
     member _.ReturnFrom(x : Result<'a, 'e>) : Result<'a, 'e> = x
 
 
-let internal result = ResultBuilder()
+let result = ResultBuilder()

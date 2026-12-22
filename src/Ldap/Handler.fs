@@ -1,26 +1,53 @@
 module internal Fauli.Ldap.Handler
 
 open System
+
+
 open System.IO
+
+
 open System.Net.Security
+
+
 open System.Net.Sockets
+
+
 open System.Security.Authentication
+
+
 open System.Text
 
+
 open Fauli.Domain
+
+
 open Fauli.Kerberos.Auth
+
+
 open Fauli.Kerberos.Encoding
+
+
 open Fauli.GssApi
+
+
 open Fauli.Ntlm.Auth
+
+
 open Fauli.Ntlm.Crypto
+
+
 open Fauli.Ntlm.Encoding
+
+
 open Fauli.Ntlm.Spnego
+
+
 open Fauli.Wire
 
 
 ///
 /// Result of parsing an LDAP BindResponse. Internal (testable) wire parse product.
-type internal LdapBindResult =
+type LdapBindResult =
     { resultCode : int
       matchedDN : string
       diagnosticMessage : string
@@ -44,7 +71,7 @@ let private encodeLdapString (value : string) : byte array =
     encodeOctetString (Encoding.UTF8.GetBytes value)
 
 
-let internal buildSaslBindRequest (messageId : int) (spnegoToken : byte array) : byte array =
+let buildSaslBindRequest (messageId : int) (spnegoToken : byte array) : byte array =
     let saslContent =
         Array.concat
             [| encodeLdapString saslMechanismGssSpnego
@@ -305,7 +332,7 @@ let private pickServerSaslCreds (fields : (byte * byte array) list) : byte array
 /// servers always emit them in order, and serverSaslCreds is distinguished by
 /// its context tag [7].
 ///
-let internal parseBindResponse (data : byte array) : Result<LdapBindResult, AuthError> =
+let parseBindResponse (data : byte array) : Result<LdapBindResult, AuthError> =
     try
         let top = collectTlvs data 0
         let fields = collectTlvs (extractBindBody top data) 0
@@ -375,10 +402,7 @@ let private performKerberosSaslBind (stream : Stream) (authParams : KerberosTick
 
 
 ///
-/// <summary>
 /// LDAP SASL NTLM Type1 flag set.
-/// </summary>
-///
 let ldapNtlmType1Flags : uint32 =
     NtlmFlags.NegotiateUnicode
     ||| NtlmFlags.RequestTarget
@@ -395,7 +419,7 @@ let ldapNtlmType1Flags : uint32 =
 /// are the intersection with this transport's Type1 set; the workstation
 /// fallback is LDAP's own.
 ///
-let internal ldapNtlmSpnegoPolicy : NtlmSpnegoPolicy =
+let ldapNtlmSpnegoPolicy : NtlmSpnegoPolicy =
     { type1Flags = ldapNtlmType1Flags
       type3Flags = (fun challengeFlags -> challengeFlags &&& ldapNtlmType1Flags)
       workstationFallback = "DESKTOP-DKTBI" }
@@ -498,10 +522,7 @@ let private mapTlsException (ex : exn) : AuthError =
 
 
 ///
-/// <summary>
 /// We don't validate anything, because we don't care
-/// </summary>
-///
 let sslCallbackHandlerTrue = fun _ _ _ _ -> true
 
 
@@ -511,7 +532,7 @@ let sslCallbackHandlerTrue = fun _ _ _ _ -> true
 /// Fauli is a pentesting library and does not validate server identity:
 /// the LDAPS server certificate is always accepted.
 ///
-let internal authenticateTls (host : Host) (stream : Stream) : Result<Stream, AuthError> =
+let authenticateTls (host : Host) (stream : Stream) : Result<Stream, AuthError> =
     let (Host hostStr) = host
     try
         let sslStream = new SslStream(stream, false, sslCallbackHandlerTrue)
@@ -536,7 +557,7 @@ let private transportStreamFor (host : Host) (config : LdapConnectionConfig) (so
 /// Named step: wrap the open socket in a transport stream. All Result handling lives here;
 /// the transport-specific work is delegated to transportStreamFor.
 ///
-let internal establishTransportStream (host : Host) (config : LdapConnectionConfig) (socketResult : Result<Socket, AuthError>) : Result<Stream, AuthError> =
+let establishTransportStream (host : Host) (config : LdapConnectionConfig) (socketResult : Result<Socket, AuthError>) : Result<Stream, AuthError> =
     match socketResult with
     | Error e -> e |> Error
     | Ok socket -> transportStreamFor host config socket
@@ -602,7 +623,7 @@ let private wrapLdapResponse (authParams : ProtocolHandlerParams) (sessionResult
     | Ok session -> wrapLdapAuthenticatedResponse session authParams |> Ok
 
 
-let internal handleLdap (host : Host) (config : LdapConnectionConfig) (authParams : ProtocolHandlerParams) : Result<AuthenticatedResponse, AuthError> =
+let handleLdap (host : Host) (config : LdapConnectionConfig) (authParams : ProtocolHandlerParams) : Result<AuthenticatedResponse, AuthError> =
     openLdapConnection host config
     |> establishTransportStream host config
     |> performSaslBind authParams

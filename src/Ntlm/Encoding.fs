@@ -2,9 +2,14 @@ module internal Fauli.Ntlm.Encoding
 
 
 open System
+
+
 open System.Text
 
+
 open Fauli.Domain
+
+
 open Fauli.Wire
 
 
@@ -117,10 +122,8 @@ module NtlmFlags =
 
 
 ///
-/// <summary>
 /// Default negotiate flags for Fauli: Unicode, extended session security,
 /// signing/sealing, key exchange, 128/56-bit encryption, target request.
-/// </summary>
 ///
 let defaultNegotiateFlags : uint32 =
     NtlmFlags.NegotiateUnicode |||
@@ -181,7 +184,7 @@ let private parseAvPairs (data : byte array) (offset : int) (len : int) : Result
 
 ///
 /// Serialize AV_PAIR list (including MsvAvEOL terminator).
-let internal encodeAvPairs (pairs : AvPair list) : byte array =
+let encodeAvPairs (pairs : AvPair list) : byte array =
     let parts =
         pairs
         |> List.collect (fun p ->
@@ -195,10 +198,7 @@ let internal encodeAvPairs (pairs : AvPair list) : byte array =
 
 
 ///
-/// <summary>
 /// Decode a UTF-16LE string from an AvPair value.
-/// </summary>
-///
 let avPairToString (pair : AvPair) : string =
     match pair.value.Length = 0 with
     | true -> ""
@@ -206,10 +206,7 @@ let avPairToString (pair : AvPair) : string =
 
 
 ///
-/// <summary>
 /// Extract the TargetName AV_PAIR from the server's TargetInfo.
-/// </summary>
-///
 let extractTargetName (pairs : AvPair list) : string option =
     pairs
     |> List.tryPick (fun p ->
@@ -219,10 +216,7 @@ let extractTargetName (pairs : AvPair list) : string option =
 
 
 ///
-/// <summary>
 /// Extract the Timestamp AV_PAIR from the server's TargetInfo.
-/// </summary>
-///
 let extractTimestamp (pairs : AvPair list) : DateTime option =
     pairs
     |> List.tryPick (fun p ->
@@ -271,7 +265,7 @@ let private writeNegotiateField (fixedSize : int) (buf : byte array) (payloadOff
 /// NEGOTIATE_WORKSTATION_SUPPLIED (0x2000). Provided domain/workstation
 /// strings are appended to the payload.
 ///
-let internal encodeNegotiateMessage (flags : uint32) (domain : string option) (workstation : string option) : byte array =
+let encodeNegotiateMessage (flags : uint32) (domain : string option) (workstation : string option) : byte array =
     let domainBytes =
         match domain with
         | Some d -> toOem d
@@ -352,7 +346,7 @@ let private trySlicePayload (data : byte array) (offset : int) (len : int) : Res
 /// security buffers share one error channel; the length-0 security-buffer
 /// fallback is decided inline where the lengths are read.
 ///
-let internal decodeChallengeMessage : DecodeChallengeMessage = fun data ->
+let decodeChallengeMessage : DecodeChallengeMessage = fun data ->
     result {
         let! data = requireChallengeHeader data
         let! data = requireNtlmsspSignature data
@@ -442,7 +436,7 @@ let private writeAuthenticatePayloads (fields : AuthenticateField list) (buf : b
 
 ///
 /// Encode an AUTHENTICATE_MESSAGE (Type 3) for NetNTLMv2.
-let internal encodeAuthenticateMessage : EncodeAuthenticateMessage = fun msg ->
+let encodeAuthenticateMessage : EncodeAuthenticateMessage = fun msg ->
     let fields = authenticateFields msg
     Array.zeroCreate (authenticateHeaderLength + payloadBytesLength fields)
     |> writeAuthenticateHeader msg

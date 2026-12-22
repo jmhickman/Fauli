@@ -2,11 +2,20 @@ module internal Fauli.Ntlm.Crypto
 
 
 open System
+
+
 open System.Security.Cryptography
+
+
 open System.Text
 
+
 open Fauli.Kerberos.Encryption
+
+
 open Fauli.Ntlm.Encoding
+
+
 open Fauli.Wire
 
 
@@ -27,13 +36,13 @@ let private micPresentFlag : AvPair =
 
 ///
 /// Compute the NT-Hash.
-let internal computeNtHash (password : string) : byte array =
+let computeNtHash (password : string) : byte array =
     md4 (Encoding.Unicode.GetBytes password)
 
 
 ///
 /// Compute the NTLMv2 response key
-let internal computeNtlmV2Hash (ntHash : byte array) (username : string) (domain : string) : byte array =
+let computeNtlmV2Hash (ntHash : byte array) (username : string) (domain : string) : byte array =
     use hmac = new HMACMD5(ntHash)
     let identity =
         concat2
@@ -74,7 +83,7 @@ let private clientAvPairs (targetInfo : AvPair list) : byte array =
 /// Build NTLMv2_CLIENT_CHALLENGE per [MS-NLMP] §2.2.2.7:
 /// RespType(1) HiRespType(1) Reserved1(2) Reserved2(4) TimeStamp(8)
 /// ChallengeFromClient(8) Reserved3(4) AvPairs (server TargetInfo + MIC flag).
-/// 
+///
 let private buildClientBlob (clientChallenge : byte array) (targetInfo : AvPair list) (serverTimestamp : DateTime option) : byte array =
     Array.concat
         [ [| 0x01uy; 0x01uy |]
@@ -102,14 +111,14 @@ let private computeLmV2Response (ntlmV2Hash : byte array) (serverChallenge : byt
 
 ///
 /// Derive the exported session key from the NTLMv2 hash and NTProofStr.
-let internal computeExportedSessionKey (ntlmV2Hash : byte array) (ntProofStr : byte array) : byte array = 
+let computeExportedSessionKey (ntlmV2Hash : byte array) (ntProofStr : byte array) : byte array = 
     use hmac = new HMACMD5(ntlmV2Hash)
     hmac.ComputeHash ntProofStr 
 
 
 ///
 /// Compute the Message Integrity Code (MIC).
-let internal computeMic (exportedSessionKey : byte array) (negotiateMessage : byte array) (challengeMessage : byte array) (authenticateMessage : byte array) : byte array =
+let computeMic (exportedSessionKey : byte array) (negotiateMessage : byte array) (challengeMessage : byte array) (authenticateMessage : byte array) : byte array =
     use hmac = new HMACMD5(exportedSessionKey)
     hmac.ComputeHash(concatMany [| negotiateMessage; challengeMessage; authenticateMessage |])
 
@@ -141,7 +150,7 @@ let private rc4 (key : byte array) (data : byte array) : byte array =
 
 ///
 /// Compute the complete NetNTLMv2
-let internal computeNtlmV2Response (password : string) (username : string) (domain : string) (challenge : ChallengeMessage) : NtlmV2Response =
+let computeNtlmV2Response (password : string) (username : string) (domain : string) (challenge : ChallengeMessage) : NtlmV2Response =
     let ntHash = computeNtHash password
     let ntlmV2Hash = computeNtlmV2Hash ntHash username domain
     let clientChallenge = Array.zeroCreate<byte> 8
