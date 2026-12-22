@@ -425,7 +425,7 @@ module Host =
 type UserName = UserName of string
 
 
-module internal UserName =
+module UserName =
     let create (name : string) : Result<UserName, AuthError> =
         match String.IsNullOrWhiteSpace name with
         | true -> UnexpectedError "Username cannot be empty" |> Error
@@ -440,7 +440,7 @@ module internal UserName =
 type Password = Password of string
 
 
-module internal Password =
+module Password =
     let create (pw : string) : Result<Password, AuthError> =
         match String.IsNullOrWhiteSpace pw with
         | true -> UnexpectedError "Password cannot be empty" |> Error
