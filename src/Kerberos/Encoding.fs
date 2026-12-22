@@ -7,10 +7,7 @@ module internal Fauli.Kerberos.Encoding
 
 
 open System
-
-
 open System.Text
-
 
 open Fauli.Wire
 

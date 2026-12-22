@@ -689,13 +689,7 @@ let private runTgtAcquisition (initial : AsExchange) : Result<TgtResult, AuthErr
 /// Build the TGT acquisition pipeline for the given etype choice (None =
 /// auto-select strongest supported etype).
 ///
-let private acquireTgt
-    (kdcHost : string)
-    (username : string)
-    (password : string)
-    (realm : string)
-    (requestedEtype : EncryptionType option)
-    : Result<TgtResult, AuthError> =
+let private acquireTgt (kdcHost : string) (username : string) (password : string) (realm : string) (requestedEtype : EncryptionType option) : Result<TgtResult, AuthError> =
     initializeAsExchange kdcHost username password realm requestedEtype
     |> runTgtAcquisition
 
@@ -789,9 +783,7 @@ let buildTgsReq (tgtTicket : byte array) (sessionKey : Key) (spn : string) (real
 /// keytype yields None (no encEtype-style fallback); empty keyvalue
 /// accepted.
 ///
-let extractServiceKey
-    (encTgsRepPart : BerValue)
-    : Key option =
+let extractServiceKey (encTgsRepPart : BerValue) : Key option =
     let buildKeyFromTypes (keyType : int) (keyBytes : byte array) : Key =
         { enctype = enum<EncryptionType> keyType
           contents = keyBytes }
@@ -934,8 +926,6 @@ let authenticateWithPassword (kdcHost : string) (username : string) (password : 
 /// AP-REQ authenticators and the SMB acceptor rejects them.
 ///
 module private BerEncode =
-    // BER lengths use the minimal DER long form (Wire.derLength): full
-    // width above 65535, no 0x83-form omission, never truncated.
     let stripLeadingZeroes (raw : byte array) : byte array =
         let rec strip idx =
             match idx < raw.Length - 1 && raw.[idx] = 0uy with
