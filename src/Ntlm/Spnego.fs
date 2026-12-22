@@ -19,8 +19,8 @@ open Fauli.Ntlm.Encoding
 
 
 ///
-/// Per-transport stances on the shared sequence. Divergences between SMB and
-/// LDAP are data here; the pipeline itself is stance-free.
+/// Per-transport parameters of the shared challenge sequence. SMB and LDAP
+/// divergences are data here; the pipeline code is identical for both.
 ///
 type internal NtlmSpnegoPolicy =
     { /// Flags advertised in the Type1 NegotiateFlags DWORD. Differs per
@@ -138,7 +138,7 @@ let buildType1 (policy : NtlmSpnegoPolicy) (creds : NtlmSpnegoCreds) : byte arra
 /// <summary>
 /// Challenge-sequence core: validated Type2 bytes in, SPNEGO-wrapped Type3
 /// out. Decodes the challenge, computes the NetNTLMv2 response, builds the
-/// Type3 under the transport's flag-selection stance and wraps it.
+/// Type3 with the transport's flag-selection rule and wraps it.
 /// </summary>
 ///
 let completeType3

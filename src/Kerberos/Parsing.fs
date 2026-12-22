@@ -93,7 +93,7 @@ let private berTag (tagByte : byte) (tagNumber : int) : BerTag =
 
 
 ///
-/// Deliberate leniency contract — lenientBer policy (see Fauli.Wire):
+/// lenientBer policy (see Fauli.Wire):
 /// indefinite 0x80 reads as length 0, zero-octet long forms read as length 0,
 /// octet counts up to 15 accepted; truncation is the only failure and maps to
 /// the boundary-owned TruncatedInput channel.

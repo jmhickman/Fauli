@@ -226,8 +226,7 @@ let private tryMethodsSequentially (request : AuthenticationRequest) (methods : 
 
 
 ///
-/// Named step: select viable methods and try each in order.
-/// All monadic logic lives inside this function and its callees.
+/// Select viable methods and try each in order until one succeeds.
 /// 
 let private produceProtocolHandlerParams (request : AuthenticationRequest) : Result<ProtocolHandlerParams, AuthError> =
     request

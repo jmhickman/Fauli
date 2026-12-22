@@ -208,7 +208,7 @@ let private skipHighTagNumber (data : byte array) (pos : int) : int =
 
 ///
 /// Decode definite BER length at lenBytePos → (contentStart, contentEnd).
-/// Lenient stance (lenientBer policy, see Fauli.Wire): indefinite 0x80 and
+/// Lenient policy (lenientBer, see Fauli.Wire): indefinite 0x80 and
 /// zero-octet long forms read as length 0, octet counts up to 15 accepted;
 /// truncation maps into this boundary's ParseError channel.
 ///

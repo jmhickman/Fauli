@@ -202,7 +202,7 @@ let private decodeSmallInt (bytes : byte array) : int option =
 
 ///
 /// Decode BER length at a buffer offset. Returns (contentStart, contentLen, nextPos) or None.
-/// Deliberate strictness contract — strictDer policy (see Fauli.Wire): indefinite
+/// strictDer policy (see Fauli.Wire): indefinite
 /// 0x80 and zero-octet long forms are rejected, long forms are limited to 1..4
 /// octets; every failure maps into this boundary's None channel.
 ///
@@ -391,7 +391,7 @@ let ldapNtlmType1Flags : uint32 =
 
 
 ///
-/// LDAP transport stance for the shared NTLM-SPNEGO pipeline: Type3 flags
+/// LDAP policy for the shared NTLM-SPNEGO pipeline: Type3 flags
 /// are the intersection with this transport's Type1 set; the workstation
 /// fallback is LDAP's own.
 ///

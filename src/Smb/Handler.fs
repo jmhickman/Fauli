@@ -819,7 +819,7 @@ let smbNtlmType1Flags : uint32 =
 
 
 ///
-/// SMB transport stance for the shared NTLM-SPNEGO pipeline: Type3 flags
+/// SMB policy for the shared NTLM-SPNEGO pipeline: Type3 flags
 /// are the intersection of the Type2 challenge flags with this Type1 set,
 /// the same rule LDAP uses; the workstation fallback is SMB's own.
 ///

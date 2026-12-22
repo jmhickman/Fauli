@@ -250,8 +250,7 @@ let private negotiateFields (domainBytes : byte array) (workstationBytes : byte 
 ///
 /// Write one security buffer and its payload; return the next payload offset.
 /// Empty fields write a zero-length buffer whose offset field names the fixed
-/// header end (historical behavior, preserved for byte-identity) and advance
-/// the payload offset by zero.
+/// header end and advance the payload offset by zero.
 ///
 let private writeNegotiateField (fixedSize : int) (buf : byte array) (payloadOffset : int) (field : NegotiateField) : int =
     let sbPayloadOffset =

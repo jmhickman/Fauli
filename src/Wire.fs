@@ -2,8 +2,8 @@
 /// Shared wire primitives: concatenation, DER definite-length encoding,
 /// TLV primitives, the little-endian integer kit, and one
 /// policy-parameterized length decoder shared by the BER/DER parsers.
-/// The acceptance stances live in named policies; each parser keeps a
-/// thin adapter that maps the shared error into its own channel.
+/// Acceptance rules are named policies; each parser maps the shared error
+/// into its own error channel.
 ///
 /// See decodeLength and the named lenientBer / strictDer policies below.
 module internal Fauli.Wire
@@ -133,7 +133,7 @@ let readUint32Le (arr : byte array) (offset : int) : uint32 =
 // ---------------------------------------------------------------------------
 
 ///
-/// Stance on the BER indefinite-length marker 0x80.
+/// Handling of the BER indefinite-length marker 0x80.
 type IndefiniteStance =
     | Reject
     | AcceptAsZero
@@ -141,8 +141,8 @@ type IndefiniteStance =
 
 ///
 /// Source of the long-form octet count from the first length byte. X.690
-/// §8.1.3.2 reads the count from the low 7 bits; Nibble is a legacy BER
-/// leniency, not the spec rule.
+/// §8.1.3.2 reads the count from the low 7 bits; Nibble masks to the low
+/// nibble, which X.690 does not define.
 ///
 type LengthOctetCountMask =
     | Nibble
@@ -169,10 +169,10 @@ type LengthError =
 
 ///
 /// <summary>
-/// BER-side stance (Kerberos Parsing and ccache/kirbi TicketIngestion):
+/// BER-side policy (Kerberos Parsing and ccache/kirbi TicketIngestion):
 /// indefinite 0x80 reads as length 0, zero-octet long forms read as length
 /// 0, any octet count up to 15 accepted, truncated length bytes are the
-/// only failure. The nibble mask is legacy leniency, not the X.690 rule.
+/// only failure. The nibble mask is not the X.690 rule.
 /// </summary>
 ///
 let lenientBer : LengthPolicy =
@@ -184,11 +184,10 @@ let lenientBer : LengthPolicy =
 
 ///
 /// <summary>
-/// Strict DER stance (Ldap): indefinite 0x80 rejected, zero-octet long forms
+/// Strict DER policy (Ldap): indefinite 0x80 rejected, zero-octet long forms
 /// rejected, long-form octet counts limited to 1..4, truncated length bytes
-/// rejected. The count comes from the low 7 bits per X.690, which reproduces
-/// the historical Ldap decoder exactly — leading bytes 0x91..0x94 through
-/// 0xF1..0xF4 are rejected as oversized counts.
+/// rejected. The count comes from the low 7 bits per X.690; leading bytes
+/// 0x91..0x94 through 0xF1..0xF4 are rejected as oversized counts.
 /// </summary>
 ///
 let strictDer : LengthPolicy =

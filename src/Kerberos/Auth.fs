@@ -449,8 +449,8 @@ let private checkPreAuthAsRep (asRep : byte array) : Result<BerValue, AuthError>
 /// Extract the session key from EncASRepPart: a missing keytype falls back
 /// to the encEtype argument and an empty keyvalue is accepted. The other
 /// EncryptionKey parse sites (Auth.extractServiceKey,
-/// GssApi.encryptionKeyValue, TicketIngestion.parseEncryptionKey) differ on
-/// these two axes deliberately.
+/// GssApi.encryptionKeyValue, TicketIngestion.parseEncryptionKey) apply
+/// different rules on these two axes.
 ///
 let private extractSessionKeyBytes (encAsRepPart : BerValue) (encEtype : int) : Key option =
     let extractKeyBytesFromKf (kf : BerValue list) : byte array option =
@@ -565,7 +565,7 @@ let private resolveEtypeSalt
 
 ///
 /// Resolve the etype and send the pre-auth AS-REQ. An explicit etype must appear
-/// in the KDC's supported list; auto-selection (None) is unchecked, as before.
+/// in the KDC's supported list; auto-selection (None) is unchecked.
 ///
 let private buildAndSendPreAuthAsReq
     (kdcHost : string)
@@ -686,7 +686,7 @@ let private runTgtAcquisition (initial : AsExchange) : Result<TgtResult, AuthErr
 
 
 ///
-/// Build the TGT acquisition pipeline for the given etype stance (None =
+/// Build the TGT acquisition pipeline for the given etype choice (None =
 /// auto-select strongest supported etype).
 ///
 let private acquireTgt
@@ -1052,10 +1052,9 @@ let internal buildApReq (ticketBytes : byte array) (sessionKey : Key) (crealm : 
 
 ///
 /// Mutual-auth AP-REQ path: builds the KRB-AP-REQ with
-/// APOptions.mutual-required + GSS cksum and would verify the server's
-/// AP-REP. Intentionally unwired until a consumer requests mutual
-/// authentication; the plain AP-REQ is wired and exercised by every
-/// Kerberos bind. Plumbed deliberately - do not remove.
+/// APOptions.mutual-required + GSS cksum and verifies the server's AP-REP.
+/// The wired Kerberos bind path uses the plain AP-REQ; this path serves
+/// callers that request mutual authentication.
 ///
 let internal buildApReqMutual (ticketBytes : byte array) (sessionKey : Key) (crealm : string) (cname : BerValue) : Result<byte array, AuthError> =
     let now = DateTime.UtcNow
