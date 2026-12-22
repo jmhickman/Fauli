@@ -66,6 +66,7 @@ let derTlv (tag : byte array) (value : byte array) : byte array =
 // Little-endian integer kit
 // ---------------------------------------------------------------------------
 
+
 let uint16ToLe (v : uint16) : byte array =
     [| byte (v &&& 0xFFus); byte (v >>> 8 &&& 0xFFus) |]
 
@@ -114,6 +115,8 @@ let readUint32Le (arr : byte array) (offset : int) : uint32 =
 // ---------------------------------------------------------------------------
 // Policy-parameterized definite-length decode.
 // ---------------------------------------------------------------------------
+
+
 ///
 /// Handling of the BER indefinite-length marker 0x80.
 type IndefiniteStance =
@@ -147,6 +150,24 @@ type LengthError =
     | ZeroOctetsRejected
     | OctetCountTooLarge of int
     | TruncatedLengthBytes
+
+
+///
+/// Computation expression for sequential fallible operations sharing one
+/// error channel inside a step body.
+///
+type ResultBuilder() =
+    member _.Bind(x : Result<'a, 'e>, f : 'a -> Result<'b, 'e>) : Result<'b, 'e> =
+        match x with
+        | Error e -> e |> Error
+        | Ok v -> f v
+
+    member _.Return(x : 'a) : Result<'a, 'e> = x |> Ok
+
+    member _.ReturnFrom(x : Result<'a, 'e>) : Result<'a, 'e> = x
+
+
+let result = ResultBuilder()
 
 
 ///
@@ -196,45 +217,55 @@ let decodeLength (policy : LengthPolicy) (data : byte array) (pos : int) : Resul
             | true -> acc
             | false -> loop (p + 1) stop (acc <<< 8 ||| int data.[p])
         loop start (start + count) 0
+
+    ///
+    /// Short-form definite length: high bit clear means the byte is the length.
+    ///
+    let shortForm (lenFirst : int) : Result<int * int, LengthError> option =
+        match lenFirst < 128 with
+        | true -> Ok(lenFirst, pos + 1) |> Some
+        | false -> None
+
+    ///
+    /// The 0x80 indefinite marker: the policy decides accept-as-zero or reject.
+    ///
+    let indefinite (lenFirst : int) : Result<int * int, LengthError> option =
+        match lenFirst = 0x80 with
+        | true ->
+            match policy.Indefinite with
+            | AcceptAsZero -> Ok(0, pos + 1) |> Some
+            | Reject -> IndefiniteRejected |> Error |> Some
+        | false -> None
+
+    ///
+    /// Long form: zero-octet and octet-count caps from the policy, then the
+    /// big-endian fold of the declared octets.
+    ///
+    let longForm (lenFirst : int) : Result<int * int, LengthError> =
+        result {
+            let count = lengthOctetCount policy lenFirst
+            do! match count = 0 with
+                | true ->
+                    match policy.AllowZeroOctets with
+                    | true -> Ok()
+                    | false -> ZeroOctetsRejected |> Error
+                | false -> Ok()
+            do! match policy.MaxOctetCount with
+                | Some maxCount when count > maxCount -> OctetCountTooLarge count |> Error
+                | _ -> Ok()
+            do! match pos + 1 + count > data.Length with
+                | true -> TruncatedLengthBytes |> Error
+                | false -> Ok()
+            return foldOctets (pos + 1) count, pos + 1 + count
+        }
+
     match pos >= data.Length with
     | true -> TruncatedLengthBytes |> Error
     | false ->
         let lenFirst = int data.[pos]
-        match lenFirst < 128 with
-        | true -> Ok(lenFirst, pos + 1)
-        | false ->
-            let count = lengthOctetCount policy lenFirst
-            match lenFirst = 0x80, count = 0 with
-            | true, _ ->
-                match policy.Indefinite with
-                | AcceptAsZero -> Ok(0, pos + 1)
-                | Reject -> IndefiniteRejected |> Error
-            | false, true ->
-                match policy.AllowZeroOctets with
-                | true -> Ok(0, pos + 1)
-                | false -> ZeroOctetsRejected |> Error
-            | false, false ->
-                match policy.MaxOctetCount with
-                | Some maxCount when count > maxCount -> OctetCountTooLarge count |> Error
-                | _ ->
-                    match pos + 1 + count > data.Length with
-                    | true -> TruncatedLengthBytes |> Error
-                    | false -> Ok(foldOctets (pos + 1) count, pos + 1 + count)
-
-
-///
-/// Computation expression for sequential fallible operations sharing one
-/// error channel inside a step body.
-///
-type ResultBuilder() =
-    member _.Bind(x : Result<'a, 'e>, f : 'a -> Result<'b, 'e>) : Result<'b, 'e> =
-        match x with
-        | Error e -> e |> Error
-        | Ok v -> f v
-
-    member _.Return(x : 'a) : Result<'a, 'e> = x |> Ok
-
-    member _.ReturnFrom(x : Result<'a, 'e>) : Result<'a, 'e> = x
-
-
-let result = ResultBuilder()
+        match shortForm lenFirst with
+        | Some outcome -> outcome
+        | None ->
+            match indefinite lenFirst with
+            | Some outcome -> outcome
+            | None -> longForm lenFirst
