@@ -11,12 +11,12 @@ open Fauli.Kerberos.Auth
 // Fixtures: ccache (MIT FILE format v4, doc/formats/ccache_file_format.rst)
 // and kirbi (KRB-CRED, RFC 4120 section 5.3).
 //
-// Provenance classes (per stage rules):
+// Provenance classes:
 //   "MIT … fixture" — published binary artifacts from the MIT krb5
 //   reference repository (src/tests/fuzzing/fuzz_ccache_seed_corpus).
 //   "cross-implementation" — byte fixtures constructed in Python strictly
 //   from the published grammars (MIT ccache doc; RFC 4120 section 5.3 with
-//   implicit Kerberos tagging) and adjudicated by an independent Python
+//   implicit Kerberos tagging) and verified by an independent Python
 //   parser before being pinned here. NOT spec-published vectors.
 //   "self-consistency" — Fauli writer against Fauli reader; no external
 //   authority.
@@ -58,9 +58,7 @@ let ``MIT v4_principal_only fixture rejected with InvalidCcacheFormat (no creden
 // ---------------------------------------------------------------------------
 // Cross-implementation MIT-grammar v4 ccache (MIT doc/formats/
 // ccache_file_format.rst: "enctype (16 bits) [repeated twice in version 3]" —
-// provenance for the double-enctype fix: the duplication is version 3 only,
-// enctype appears ONCE in version 4). Pinned as a skipped defect at d52bb34,
-// converted to a passing vector by the Stage 4 fix (owner ruling, plan rev 5).
+// the duplication is version 3 only; enctype appears ONCE in version 4).
 // ---------------------------------------------------------------------------
 let private ccFull =
     unhex (
@@ -90,11 +88,9 @@ let ``cross-implementation MIT-grammar v4 ccache parses to published-layout fiel
 
 // Self-consistency with a wire pin: writeCcache must emit the v4 keyblock with
 // the enctype ONCE (16-bit) then a 32-bit length: 00 12 00 00 00 20 before
-// 32*0x55 key bytes. Re-pinned 2026-12-21: the previous 16-bit length pin
-// (00 12 00 20) contradicted MIT kinit output — lab-low.ccache carries
-// 0012 | 00000020 — and the overseer adjudicated 32-bit keyblock lengths for
-// all versions (MIT ccache_file_format.rst). The v3 duplicate-enctype shape
-// (00 12 00 12 00 20) must still not appear.
+// 32*0x55 key bytes. MIT kinit output carries 0012 | 00000020 and
+// ccache_file_format.rst gives 32-bit keyblock lengths for all versions. The
+// v3 duplicate-enctype shape (00 12 00 12 00 20) must not appear.
 [<Fact>]
 let ``writeCcache emits a single-enctype 32-bit-length v4 keyblock and round-trips through parseCcache`` () =
     let tgt : TgtResult =

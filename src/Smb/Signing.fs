@@ -10,6 +10,7 @@ open Fauli.Domain
 
 ///
 /// SMB2 dialect for signing algorithm selection.
+///
 type Dialect =
     | SMB202   // HMAC-SHA256 with session key directly (SMB 2.0.2)
     | SMB21    // HMAC-SHA256 with session key directly
@@ -20,6 +21,7 @@ type Dialect =
 
 ///
 /// How the last AES-CMAC block is finished ([RFC 4493] §2.4 / [MS-SMB2] §3.1.4.2).
+///
 type private LastBlockKind =
     | CompleteLastBlock
     | PaddedLastBlock
@@ -56,11 +58,13 @@ let internal kdfCounterMode (ki : byte array) (label : byte array) (context : by
 
 ///
 /// AES-CMAC block width (RFC 4493).
+///
 let private blockSize = 16
 
 
 ///
 /// Rb for 128-bit CMAC: 0x87 in the last octet ([RFC 4493] §2.3).
+///
 let private xorConstRb (block : byte array) : byte array =
     Array.mapi (fun offset b ->
         match offset = blockSize - 1 with
@@ -70,6 +74,7 @@ let private xorConstRb (block : byte array) : byte array =
 
 ///
 /// Carry into `offset` is the former MSB of the next octet (0 at the last octet).
+///
 let private nextBitCarry (block : byte array) (offset : int) : int =
     match offset + 1 < blockSize with
     | true -> int block.[offset + 1] >>> 7
@@ -78,6 +83,7 @@ let private nextBitCarry (block : byte array) (offset : int) : int =
 
 ///
 /// One-bit left shift of a 16-octet block, MSB discarded, zeros shifted in from the right.
+///
 let private leftShiftOneBit (block : byte array) : byte array =
     Array.init blockSize (fun offset ->
         byte (int block.[offset] <<< 1 &&& 0xFF ||| nextBitCarry block offset))
@@ -85,6 +91,7 @@ let private leftShiftOneBit (block : byte array) : byte array =
 
 ///
 /// RFC 4493 dbl: L << 1, xor Rb when the original MSB was set.
+///
 let private doubleBlock (block : byte array) : byte array =
     match block.[0] &&& 0x80uy <> 0uy with
     | false -> leftShiftOneBit block
@@ -93,6 +100,7 @@ let private doubleBlock (block : byte array) : byte array =
 
 ///
 /// AES-128-ECB of one 16-octet block (no padding).
+///
 let private encryptBlock (key : byte array) (block : byte array) : byte array =
     use aes = Aes.Create()
     aes.Key <- key
@@ -103,12 +111,14 @@ let private encryptBlock (key : byte array) (block : byte array) : byte array =
 
 ///
 /// AES-128(K, 0^128) — the L value in [RFC 4493] §2.3.
+///
 let private encryptZeroBlock (key : byte array) : byte array =
     encryptBlock key (Array.zeroCreate blockSize)
 
 
 ///
 /// Generate subkeys K1, K2 from the base key per RFC 4493 §2.3.
+///
 let internal generateSubkeys (key : byte array) : byte array * byte array =
     let k1 = doubleBlock (encryptZeroBlock key)
     k1, doubleBlock k1
@@ -117,6 +127,7 @@ let internal generateSubkeys (key : byte array) : byte array * byte array =
 ///
 /// Pad a partial last block for AES-CMAC: append 0x80 then zero-fill to 16 bytes.
 /// Handles empty data (zero-length block) correctly per RFC 4493.
+///
 let private padBlock (data : byte array) : byte array =
     Array.init blockSize (fun i ->
         match i < data.Length, i = data.Length with
@@ -127,12 +138,14 @@ let private padBlock (data : byte array) : byte array =
 
 ///
 /// XOR two 16-byte blocks.
+///
 let private xor128 (a : byte array) (b : byte array) : byte array =
     Array.init blockSize (fun i -> byte (int a.[i] ^^^ int b.[i]))
 
 
 ///
 /// n = ceil(len/16) except empty → one padded block; full last block uses K1.
+///
 let private cmacLayout (message : byte array) : CmacLayout =
     match message.Length with
     | 0 -> { prefixCount = 0; lastKind = PaddedLastBlock }
@@ -168,6 +181,7 @@ let private encryptPrefix (key : byte array) (message : byte array) (prefixCount
 ///
 /// AES-CMAC over the message ([RFC 4493] §2.4, [MS-SMB2] §3.1.4.2).
 /// Empty or partial last block is padded and mixed with K2; a full last block uses K1.
+///
 let internal aesCmac (key : byte array) (message : byte array) : byte array =
     let k1, k2 = generateSubkeys key
     let layout = cmacLayout message
@@ -177,6 +191,7 @@ let internal aesCmac (key : byte array) (message : byte array) : byte array =
 
 
 ///
+/// <summary>
 /// Derive the SMB signing key based on the negotiated dialect.
 ///
 /// Per [MS-SMB2] §3.1.1.4.1:
@@ -185,7 +200,8 @@ let internal aesCmac (key : byte array) (message : byte array) : byte array =
 ///   SMB3.1.1: KDF_CounterMode(sessionKey, "SMBSigningKey\0", preauthHash, 128)
 ///
 /// Returns Some 16-byte signing key for SMB3.x, None for SMB2.1/SMB2.02.
-/// 
+/// </summary>
+///
 let deriveSigningKey
         (dialect : Dialect)
         (sessionKey : byte array)
@@ -217,11 +233,13 @@ let deriveSigningKey
 
 
 ///
+/// <summary>
 /// Compute the 16-byte SMB2 message signature.
 ///
 /// SMB2.1 / SMB2.02: HMAC-SHA256(sessionKey, message)[0..15]
 /// SMB3.x: AES-CMAC(signingKey, message)[0..15]
-/// 
+/// </summary>
+///
 let computeSignature
         (dialect : Dialect)
         (sessionKey : byte array)
@@ -239,12 +257,14 @@ let computeSignature
 
 
 ///
+/// <summary>
 /// Sign a complete SMB2 message (header + body).
 ///
 /// Per [MS-SMB2] §3.2.4.1: the signature is computed over the message with
 /// the signature field zeroed and the SMB2_FLAGS_SIGNED bit cleared, then
 /// the signature is injected and the flag bit is set.
-/// 
+/// </summary>
+///
 let signMessage (dialect : Dialect) (sessionKey : byte array) (signingKey : byte array option) (message : byte array) : byte array =
     let prepared = Array.copy message
     Array.Clear(prepared, 48, 16)
@@ -258,16 +278,20 @@ let signMessage (dialect : Dialect) (sessionKey : byte array) (signingKey : byte
 
 ///
 /// Constant-time 16-byte compare (always visits every octet).
+///
 let private signaturesMatch (extracted : byte array) (expected : byte array) : bool =
     Array.fold2 (fun acc x y -> acc ||| int x ^^^ int y) 0 extracted expected = 0
 
 
 ///
+/// <summary>
 /// Verify the signature on a received SMB2 message.
 ///
 /// Extracts the signature from the header, clears both the signature field
 /// and the SMB2_FLAGS_SIGNED bit, recomputes the signature over the message,
 /// and performs a constant-time comparison.
+/// </summary>
+///
 let verifyMessageSignature (dialect : Dialect) (sessionKey : byte array) (signingKey : byte array option) (message : byte array) : bool =
     let extractedSignature = Array.sub message 48 16
     let verified = Array.copy message
@@ -279,9 +303,10 @@ let verifyMessageSignature (dialect : Dialect) (sessionKey : byte array) (signin
 
 
 ///
+/// <summary>
 /// Sign a message and verify it in one shot.
-/// Useful for testing: proves sign + verify are consistent.
-/// 
+/// </summary>
+///
 let signAndVerify (dialect : Dialect) (sessionKey : byte array) (signingKey : byte array option) (message : byte array) : bool =
     let signed = signMessage dialect sessionKey signingKey message
     verifyMessageSignature dialect sessionKey signingKey signed

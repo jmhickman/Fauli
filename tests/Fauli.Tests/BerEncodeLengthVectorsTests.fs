@@ -1,9 +1,8 @@
 ///
-/// Pinned vectors for the berLen >= 64 KB truncation fix (owner ruling
-/// 2026-12-21, prioritized hotfix, plan rev 5): BerEncode re-encode now uses
-/// Wire.derLength. Behavior below 65536 stays byte-identical to the deleted
-/// berLen; at and above 65536 the correct 0x83 long form replaces the
-/// low-16-bit truncation that declared 0 bytes at exactly 64 KB.
+/// Pinned vectors for BerEncode re-encode length fields: below 65536 the
+/// short and long DER forms; at and above 65536 the 0x83 long form carries
+/// the full width (a low-16-bit truncation would declare 0 bytes at exactly
+/// 64 KB).
 module Fauli.Tests.BerEncodeLengthVectorsTests
 
 open Xunit

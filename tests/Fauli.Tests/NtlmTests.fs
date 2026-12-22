@@ -79,9 +79,8 @@ let ``encodeNegotiateMessage has type 1`` () =
 
 [<Fact>]
 let ``encodeNegotiateMessage includes domain when provided`` () =
-    // Expected-bytes update: presence bit NEGOTIATE_OEM_DOMAIN_SUPPLIED is now
-    // set by the encoder (owner-authorized wire-visible change, 2026-12-21;
-    // MS-NLMP §2.2.2.5). Previous expected DWORD: 0xE2888235 (bit omitted).
+    // Presence bit NEGOTIATE_OEM_DOMAIN_SUPPLIED is set by the encoder when
+    // the domain field is emitted (MS-NLMP §2.2.2.5).
     let msg = encodeNegotiateMessage defaultNegotiateFlags (Some "CORP") None
     Assert.True(msg.Length > 48)
     Assert.Equal(0xE28C9237u, System.BitConverter.ToUInt32(msg, 12))
@@ -89,9 +88,8 @@ let ``encodeNegotiateMessage includes domain when provided`` () =
 
 [<Fact>]
 let ``encodeNegotiateMessage includes workstation when provided`` () =
-    // Expected-bytes update: presence bit NEGOTIATE_WORKSTATION_SUPPLIED is now
-    // set by the encoder (owner-authorized wire-visible change, 2026-12-21;
-    // MS-NLMP §2.2.2.5). Previous expected DWORD: 0xE2888235 (bit omitted).
+    // Presence bit NEGOTIATE_WORKSTATION_SUPPLIED is set by the encoder when
+    // the workstation field is emitted (MS-NLMP §2.2.2.5).
     let msg = encodeNegotiateMessage defaultNegotiateFlags None (Some "WORKSTATION1")
     Assert.True(msg.Length > 48)
     Assert.Equal(0xE28CA237u, System.BitConverter.ToUInt32(msg, 12))
@@ -100,8 +98,7 @@ let ``encodeNegotiateMessage includes workstation when provided`` () =
 [<Fact>]
 let ``Type1 presence-bit matrix pins exact flag DWORD and field bytes`` () =
     // domain-present x workstation-present cross, MS-NLMP §2.2.2.5 presence
-    // bits (owner-authorized, 2026-12-21). OEM bytes for these ASCII-only
-    // fields are their ASCII encodings.
+    // bits. OEM bytes for these ASCII-only fields are their ASCII encodings.
     let corp = [| 0x43uy; 0x4Fuy; 0x52uy; 0x50uy |] // "CORP"
     let client = [| 0x43uy; 0x4Cuy; 0x49uy; 0x45uy; 0x4Euy; 0x54uy; 0x30uy; 0x31uy |] // "CLIENT01"
     let zeroSb = [| 0x00uy; 0x00uy; 0x00uy; 0x00uy; 0x30uy; 0x00uy; 0x00uy; 0x00uy |] // len 0, offset 48
@@ -174,7 +171,7 @@ let ``defaultNegotiateFlags composes to MS-NLMP 2.2.2.5 DWORD E28C8237`` () =
     // NEGOTIATE_SEAL | NEGOTIATE_NTLM | NEGOTIATE_ALWAYS_SIGN |
     // NEGOTIATE_EXTENDED_SESSION_SECURITY | NEGOTIATE_TARGET_INFO |
     // NEGOTIATE_VERSION | NEGOTIATE_KEY_EXCH | NEGOTIATE_128 | NEGOTIATE_56
-    // plus NEGOTIATE_TARGET_TYPE_SERVER (lab gate acceptance, 2026-12-21)
+    // plus NEGOTIATE_TARGET_TYPE_SERVER
     Assert.Equal(0xE28C8237u, defaultNegotiateFlags)
 
 [<Fact>]

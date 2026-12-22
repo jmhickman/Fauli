@@ -517,8 +517,3 @@ let ``AES128 full preauth AS-REQ construction + decrypt roundtrip`` () =
     | BerSequence _ -> ()
     | _ -> Assert.Fail("Decrypted PA-ENC-TS-ENC should be a sequence")
 
-// ============================================================================
-// 14. Live integration tests have been removed.
-//     Small, targeted live tests will be created individually as each
-//     protocol handler is built, then deleted once stable.
-// ============================================================================

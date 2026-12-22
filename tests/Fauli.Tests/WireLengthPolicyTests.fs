@@ -10,10 +10,9 @@ open Fauli.Ldap.Handler
 
 
 // ============================================================================
-// Policy x edge-input matrix for Wire.decodeLength (refactor-plan 3.4 rev 4,
-// ruling B amendment). Every stance of lenientBer and strictDer is pinned
-// here; the per-parser adapters are pinned to these acceptance sets in their
-// own migration commits.
+// Policy x edge-input matrix for Wire.decodeLength. Every stance of
+// lenientBer and strictDer is pinned here; the per-parser adapters are
+// pinned to these acceptance sets by their own tests.
 // ============================================================================
 
 type private Expectation =

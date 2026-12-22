@@ -3,16 +3,13 @@ module Fauli.Tests.CcacheInteropLab
 open Xunit
 open Fauli.Kerberos.TicketIngestion
 
-// Real-world pin: /tmp/lab-low.ccache captured from a genuine MIT kinit of
-// ad-test-low@AD-LAB.LOCAL against the live DC (AD-Server-01.ad-lab.local)
-// on 2026-12-21 and committed byte-for-byte as fixtures/lab-low.ccache.
-// Before Stage 6 this file was rejected with InvalidCcacheFormat: the v4
-// keyblock length is 32-bit in MIT output (enctype 0012, length 00000020)
-// while Fauli read and wrote it as 16-bit. The overseer adjudicated the
-// 32-bit length; this pin keeps us honest against the implementation whose
-// format doc we cite. The file also carries an X-CACHECONF config entry
-// (enctype 0, key length 0, one-byte ticket) which must be skipped per the
-// MIT format doc, not parsed as a credential.
+// Real-world pin: fixtures/lab-low.ccache, captured from a genuine MIT kinit
+// of ad-test-low@AD-LAB.LOCAL against a live DC and committed byte-for-byte.
+// The v4 keyblock length is 32-bit in MIT output (enctype 0012, length
+// 00000020) while the enctype stays 16-bit; this pin keeps parsing honest
+// against the implementation whose format doc we cite. The file also carries
+// an X-CACHECONF config entry (enctype 0, key length 0, one-byte ticket)
+// which must be skipped per the MIT format doc, not parsed as a credential.
 
 let private labLowBytes () : byte array =
     let asm = System.Reflection.Assembly.GetExecutingAssembly()

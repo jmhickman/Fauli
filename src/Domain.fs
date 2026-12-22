@@ -10,6 +10,7 @@ open System.Security.Cryptography.X509Certificates
 
 ///
 /// Unified error type for the entire authentication pipeline.
+///
 type AuthError =
     | NoSuitableAuthMethod
     | UnsupportedConnectionType
@@ -54,6 +55,7 @@ type AuthError =
 
 ///
 /// Kerberos SPN prefix for a given protocol.
+///
 type internal SpnPrefix =
     | SpnCifs
     | SpnLdap
@@ -65,6 +67,7 @@ type internal SpnPrefix =
 
 ///
 /// OAuth token type (RFC 6750).
+///
 type TokenType =
     | Bearer
     | MAC
@@ -73,16 +76,19 @@ type TokenType =
 
 ///
 /// OAuth scope (permission boundary).
+///
 type Scope = Scope of string
 
 
 ///
 /// OAuth refresh token (long-lived, exchanged for new access tokens).
+///
 type RefreshToken = RefreshToken of string
 
 
 ///
 /// SAML AuthnContext — how the user was authenticated by the IdP (OASIS SAML 2.0).
+///
 type SamlAuthnContext =
     | Password
     | X509Certificate
@@ -96,21 +102,25 @@ type SamlAuthnContext =
 
 ///
 /// Validated SAML assertion XML.
+///
 type SamlAssertion = SamlAssertion of string
 
 
 ///
 /// Protocol-level session identifier.
+///
 type SessionId = SessionId of string
 
 
 ///
 /// Private key material for certificate authentication.
+///
 type PrivateKey = PrivateKey of obj
 
 
 ///
 /// Kerberos SPN or equivalent service identifier.
+///
 type internal ServiceName = ServiceName of string
 
 
@@ -123,11 +133,13 @@ module internal ServiceName =
 
 ///
 /// Kerberos service ticket.
+///
 type internal ServiceTicket = ServiceTicket of byte array
 
 
 ///
 /// Active Directory domain or Kerberos realm name.
+///
 type DomainName = DomainName of string
 
 
@@ -140,11 +152,13 @@ module DomainName =
 
 ///
 /// NTLM authentication response (message 3 of the three-message exchange).
+///
 type internal NtlmAuthResponse = NtlmAuthResponse of byte array
 
 
 ///
 /// Network transport for LDAP connections.
+///
 type LdapTransport =
     | LdapPlain    /// TCP 389, no encryption
     | LdapTls      /// TCP 636, LDAP over TLS (implicit)
@@ -152,6 +166,7 @@ type LdapTransport =
 
 ///
 /// Configuration for LDAP connections — transport, referral policy, and timeout.
+///
 type LdapConnectionConfig =
     { transport : LdapTransport
       followReferrals : bool
@@ -167,6 +182,7 @@ module LdapConnectionConfig =
 
 ///
 /// Network protocols supported by the authentication solver.
+///
 type ConnectionType =
     | SMB
     | Ldap of LdapConnectionConfig
@@ -189,6 +205,7 @@ type SmbCipher =
 
 ///
 /// SMB3 channel encryption keys and negotiated cipher for a session.
+///
 type SmbEncryption =
     { Cipher : SmbCipher
       EncryptionKey : byte array
@@ -219,6 +236,7 @@ type SmbSession =
 
 ///
 /// SMB dialects supported end-to-end (auth → TREE → directory ops).
+///
 type internal SmbDialect =
     | Smb202   // 2.0.2
     | Smb21    // 2.1
@@ -229,6 +247,7 @@ type internal SmbDialect =
 
 ///
 /// Wire dialect code for an SMB dialect preference.
+///
 let internal smbDialectCode (d : SmbDialect) : uint16 =
     match d with
     | Smb202 -> 0x0202us
@@ -277,6 +296,7 @@ type ConnectionHandle =
 
 ///
 /// A network host identifier (DNS name or IP address string).
+///
 type Host = Host of string
 
 
@@ -289,6 +309,7 @@ module Host =
 
 ///
 /// Username in any AD-accepted format: plain, UPN (user@domain), or down-level (DOMAIN\user).
+///
 type UserName = UserName of string
 
 
@@ -301,6 +322,7 @@ module UserName =
 
 ///
 /// Plaintext password value.
+///
 type Password = Password of string
 
 
@@ -313,6 +335,7 @@ module Password =
 
 ///
 /// Non-empty byte payload guard used by ticket-file smart constructors.
+///
 let private nonEmptyBytes (label : string) (rawData : byte array) : Result<byte array, AuthError> =
     match isNull rawData, rawData with
     | true, _ -> UnexpectedError $"{label} data cannot be empty" |> Error
@@ -322,6 +345,7 @@ let private nonEmptyBytes (label : string) (rawData : byte array) : Result<byte 
 
 ///
 /// Kerberos .kirbi ticket file (Rubeus/Kekeo export format).
+///
 type Kirbi = private Kirbi of byte array
 
 
@@ -335,6 +359,7 @@ module Kirbi =
 
 ///
 /// Kerberos .ccache credential cache file (MIT Kerberos format).
+///
 type Ccache = private Ccache of byte array
 
 
@@ -348,6 +373,7 @@ module Ccache =
 
 ///
 /// Windows LSA ticket store (live ticket cache on Windows).
+///
 type WindowsTicketStore = private WindowsTicketStore of byte array
 
 
@@ -358,6 +384,7 @@ module internal WindowsTicketStore =
 
 ///
 /// Kerberos realm name (e.g., EXAMPLE.COM). Derived by the solver from host/domain context.
+///
 type internal KerberosRealm = KerberosRealm of string
 
 
@@ -370,6 +397,7 @@ module internal KerberosRealm =
 
 ///
 /// Validated X.509 client certificate.
+///
 type ValidatedCertificate = private ValidatedCertificate of X509Certificate2
 
 
@@ -383,6 +411,7 @@ module ValidatedCertificate =
 
 ///
 /// Username and password pair for Kerberos password logon, NetNTLMv2, or NetNTLMv1.
+///
 type UserNamePassword =
     { userName : UserName
       password : Password }
@@ -396,6 +425,7 @@ module UserNamePassword =
 
 ///
 /// Client certificate and private key for certificate-based authentication.
+///
 type CertificateCredential =
     { certificate : ValidatedCertificate
       privateKey : PrivateKey }
@@ -433,6 +463,7 @@ type OAuthResourceOwnerPassword =
 
 ///
 /// OAuth 2.0 credential material (RFC 6749 grant types).
+///
 type OAuthCredential =
     | AccessToken of OAuthAccessToken
     | ClientCredentials of OAuthClientCredentials
@@ -441,6 +472,7 @@ type OAuthCredential =
 
 ///
 /// SAML assertion credential.
+///
 type SAMLCredential =
     { assertion : SamlAssertion
       authnContext : SamlAuthnContext
@@ -459,6 +491,7 @@ module SAMLCredential =
 
 ///
 /// Unified credential type
+///
 type Credential =
     | UserPassword of UserNamePassword
     | KerberosKirbi of Kirbi
@@ -497,14 +530,17 @@ type AuthenticationRequest =
       /// SMB only: request SESSION_SETUP SecurityMode 0x03
       /// (SIGNING_ENABLED | SMB2_SESSION_REQ_FLAG_ENCRYPTION 0x02) so the
       /// server arms the session's encryption keys; false (default) keeps
-      /// 0x01 signing-only. Without it the DC correctly reports
-      /// SessionFlags=0x0 and RSTs any transform sent on the un-armed
-      /// session (lab AD-Server-01, 2026-12-21).
+      /// 0x01 signing-only. A transform sent on a session whose keys were
+      /// never armed is rejected by the server.
       requestSessionEncryption : bool }
 
 
 module AuthenticationRequest =
+    ///
+    /// <summary>
     /// Create an AuthenticationRequest
+    /// </summary>
+    ///
     let create (connectionType : ConnectionType) (credential : Credential) (kdcHost : Host) (connectHost : Host) (spnHost : Host) : AuthenticationRequest =
         { connectionType = connectionType
           credential = credential
@@ -516,6 +552,7 @@ module AuthenticationRequest =
 
 ///
 /// Authentication mechanism the solver selects.
+///
 type AuthenticationMethod =
     | Kerberos
     | NetNTLMv2
@@ -528,11 +565,13 @@ type AuthenticationMethod =
 
 ///
 /// Service session key from a Kerberos TGS exchange.
+///
 type internal ServiceSessionKey = ServiceSessionKey of byte array * int  /// key bytes, enctype
 
 
 ///
 /// BER-encoded client principal name from a Kerberos ticket.
+///
 type internal ClientPrincipalName = ClientPrincipalName of byte array
 
 
@@ -550,6 +589,7 @@ type internal KerberosTicketParams =
 
 ///
 /// Parameters for NTLM protocol handler.
+///
 type internal NtlmResponseParams =
     { authResponse : NtlmAuthResponse
       userName : UserName
@@ -559,6 +599,7 @@ type internal NtlmResponseParams =
 
 ///
 /// Parameters for certificate protocol handler.
+///
 type internal CertificateAuthParams =
     { certificate : ValidatedCertificate
       privateKey : PrivateKey }
@@ -566,6 +607,7 @@ type internal CertificateAuthParams =
 
 ///
 /// Parameters for OAuth protocol handler.
+///
 type internal OAuthTokenParams =
     { accessToken : string
       tokenType : TokenType
@@ -574,6 +616,7 @@ type internal OAuthTokenParams =
 
 ///
 /// Parameters for SAML protocol handler.
+///
 type internal SamlAssertionParams =
     { assertion : SamlAssertion }
 
@@ -593,6 +636,7 @@ type internal ProtocolHandlerParams =
 
 ///
 /// Session metadata for connection lifecycle management.
+///
 type SessionInfo =
     { authenticatedAs : UserName option
       expiresAt : DateTimeOffset option
@@ -615,23 +659,27 @@ type AuthenticatedResponse =
 
 ///
 /// Main solver function: selects auth method and produces handler parameters.
+///
 type internal Solve =
     AuthenticationRequest -> Result<ProtocolHandlerParams, AuthError>
 
 
 ///
 /// Protocol handler: establishes authenticated connection using solver parameters.
+///
 type internal HandleProtocol =
     ConnectionType -> ProtocolHandlerParams -> Result<AuthenticatedResponse, AuthError>
 
 
 ///
 /// Error handler: invoked when no auth method satisfies the request. Always returns Error.
+///
 type internal ErrorProtocol =
     ConnectionType -> Result<AuthenticatedResponse, AuthError>
 
 
 ///
 /// Top-level workflow: solve authentication, then invoke protocol handler.
+///
 type Authenticate =
     AuthenticationRequest -> Result<AuthenticatedResponse, AuthError>

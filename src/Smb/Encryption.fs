@@ -10,7 +10,10 @@ open Fauli.Smb.Signing
 
 
 ///
+/// <summary>
 /// Wire CipherId values from SMB2_ENCRYPTION_CAPABILITIES.
+/// </summary>
+///
 let cipherAes128Ccm = 0x0001us
 
 
@@ -24,24 +27,33 @@ let cipherAes256Gcm = 0x0004us
 
 
 ///
+/// <summary>
 /// SMB2_SESSION_FLAG_ENCRYPT_DATA on SESSION_SETUP response SessionFlags.
+/// </summary>
+///
 let sessionFlagEncryptData = 0x0001us
 
 
 ///
+/// <summary>
 /// SMB2_GLOBAL_CAP_ENCRYPTION on negotiate Capabilities.
+/// </summary>
+///
 let globalCapEncryption = 0x00000040u
 
 
 ///
+/// <summary>
 /// TRANSFORM_HEADER Flags: encrypted (SMB 3.1.1+).
 /// For SMB 3.0/3.0.2 the same 2-byte field carries EncryptionAlgorithm = AES128_CCM (0x0001).
-/// 
+/// </summary>
+///
 let transformFlagEncrypted = 0x0001us
 
 
 ///
 /// Parsed SMB2 TRANSFORM_HEADER + ciphertext ([MS-SMB2] §2.2.41).
+///
 type private TransformPacket =
     { header : byte array
       tag : byte array
@@ -50,7 +62,10 @@ type private TransformPacket =
 
 
 ///
+/// <summary>
 /// Map a negotiated CipherId to the domain cipher DU.
+/// </summary>
+///
 let cipherFromId (cipherId : uint16) : SmbCipher option =
     match cipherId with
     | id when id = cipherAes128Ccm -> Some Aes128Ccm
@@ -85,10 +100,11 @@ let private asciiZ (s : string) : byte array =
 
 
 ///
-/// KDF base key = the FULL session key (MS-SMB2 2.2.1.1; impacket
-/// reference). Truncating to the cipher key length derived wrong keys
-/// whenever a 32-byte AES-256 session key served an AES-128 cipher
-/// (lab RST finding, 2026-12-21). Short keys are used as-is.
+/// KDF base key material: the FULL session key (MS-SMB2 2.2.1.1).
+/// Truncating it to the cipher key length derives wrong keys whenever a
+/// 32-byte session key serves an AES-128 cipher. Short keys are used
+/// as-is.
+///
 let private sessionKeyMaterial (sessionKey : byte array) : byte array = sessionKey
 
 
@@ -117,6 +133,7 @@ let private smb30Keys (ki : byte array) (bits : int) (keyLen : int) : Result<byt
 
 
 ///
+/// <summary>
 /// Derive C2S encryption key and S2C decryption key from the session key.
 ///
 /// SMB 3.0 / 3.0.2:
@@ -125,6 +142,8 @@ let private smb30Keys (ki : byte array) (bits : int) (keyLen : int) : Result<byt
 /// SMB 3.1.1:
 ///   EncryptionKey = KDF(SessionKey, "SMBC2SCipherKey\0", PreauthHash, L)
 ///   DecryptionKey = KDF(SessionKey, "SMBS2CCipherKey\0", PreauthHash, L)
+/// </summary>
+///
 let deriveEncryptionKeys (dialect : Dialect) (sessionKey : byte array) (cipher : SmbCipher) (preauthHash : byte array option) : Result<byte array * byte array, AuthError> =
     let bits = keyBits cipher
     let keyLen = bits / 8
@@ -153,7 +172,10 @@ let private deriveEncryption (dialect : Dialect) (sessionKey : byte array) (prea
 
 
 ///
+/// <summary>
 /// Build SmbEncryption state when the session requires (or enforces) encryption.
+/// </summary>
+///
 let tryBuildEncryption (dialect : Dialect) (sessionKey : byte array) (cipherId : uint16) (preauthHash : byte array option) (encryptData : bool) : Result<SmbEncryption option, AuthError> =
     match encryptData with
     | false -> None |> Ok
@@ -175,28 +197,16 @@ let private le64 (v : uint64) : byte array = BitConverter.GetBytes(v)
 
 ///
 /// Build the 52-byte SMB2 TRANSFORM_HEADER with a zeroed Signature field.
-/// Layout: ProtocolId(4) Signature(16) Nonce(16) OriginalMessageSize(4)
-///         Flags(2)=encrypted EncryptionAlgorithm(2) SessionId(8) = 52 bytes.
-/// MS-SMB2 2.2.41 (SMB 3.1.1 unified header): Flags at 40 MUST be 1; the
-/// EncryptionAlgorithm at 42 carries the negotiated CipherId (1=CCM-128,
-/// 2=GCM-128, 3=CCM-256, 4=GCM-256). Writing 1 unconditionally made a GCM
-/// session look like CCM to Windows servers, which then RST on decrypt
-/// (lab finding, overseer ruling 2026-12-21).
+/// Layout (MS-SMB2 2.2.41, SMB 3.1.1): ProtocolId(4) Signature(16)
+/// Nonce(16) OriginalMessageSize(4) Reserved(2) Flags(2) SessionId(8).
+/// Flags at offset 42 is SMB2_TF_FLAGS_ENCRYPTED (1) for every cipher
+/// suite; it is a flag, not a cipher id.
 ///
 let private buildTransformHeaderSkeleton (nonce16 : byte array) (plainLen : int) (flagsOrAlg : uint16) (sessionId : uint64) : byte array =
     let h = Array.zeroCreate<byte> 52
     Array.Copy(Fauli.Constants.smbTransformHeaderMagic, 0, h, 0, 4)  // 0xFD + "SMB"
     Array.Copy(nonce16, 0, h, 20, 16)
     Array.Copy(le32 (uint32 plainLen), 0, h, 36, 4)
-    // Offset 40-41 reserved zero; offset 42 = Flags (2 bytes),
-    // SMB2_TF_FLAGS_ENCRYPTED = 0x0001 — confirmed against Samba's own
-    // transform writer (libcli/smb/smb2_constants.h SMB2_TF_FLAGS at 0x2A
-    // = 42, SMB2_TF_FLAGS_ENCRYPTED 0x0001; 2026-12-21). The earlier
-    // "CipherId at 42" reading was an artifact: on the DC every accepted
-    // frame was AES-128-CCM whose CipherId (1) NUMERICALLY EQUALS the
-    // ENCRYPTED flag, so the two readings were indistinguishable. A GCM
-    // server (Samba 4.24, 127.0.0.2) closes the connection on any frame
-    // carrying 2 there — the flag, not a cipher id.
     Array.Copy(le16 flagsOrAlg, 0, h, 42, 2)
     Array.Copy(le64 sessionId, 0, h, 44, 8)
 
@@ -204,22 +214,23 @@ let private buildTransformHeaderSkeleton (nonce16 : byte array) (plainLen : int)
 
 
 ///
-/// AAD for AES-CCM/GCM is TRANSFORM_HEADER bytes from offset 20 through 51
-/// (Nonce || OriginalMessageSize || Reserved || Flags || SessionId) — 32 bytes.
-/// MS-SMB2 / Windows use the portion starting after ProtocolId+Signature.
+/// AAD for AES-CCM/GCM: header bytes 20 through 51 (Nonce ||
+/// OriginalMessageSize || Reserved || Flags || SessionId). ProtocolId and
+/// Signature are not covered.
 /// 
 let private transformAad (header : byte array) : byte array =
     Array.sub header 20 32
 
 
 ///
+/// <summary>
 /// Encrypt a full SMB2 message (header+body) into a TRANSFORM_HEADER packet.
+/// CCM uses an 11-byte nonce, GCM a 12-byte one; the tag depends on the
+/// nonce length, so the suites are not interchangeable here.
+/// </summary>
+///
 let encryptSmbMessage (encryption : SmbEncryption) (sessionId : uint64) (plainSmb2 : byte array) : byte array =
     let nLen = nonceLength encryption.Cipher
-    // CCM uses an 11-byte nonce (impacket/Windows reference: 11 letters,
-    // AesCcm with an 11-byte nonce); GCM uses 12. A 12-byte CCM nonce
-    // changes the CCM tag entirely — the DC could not authenticate any
-    // Fauli transform and RST every encrypted request (2026-12-21).
     let nonce = RandomNumberGenerator.GetBytes(nLen)
     let nonce16 = Array.zeroCreate<byte> 16
     Array.Copy(nonce, 0, nonce16, 0, nLen)
@@ -249,7 +260,10 @@ let encryptSmbMessage (encryption : SmbEncryption) (sessionId : uint64) (plainSm
 
 
 ///
+/// <summary>
 /// True when the NetBIOS payload is an encrypted transform (0xFD 'SMB').
+/// </summary>
+///
 let isTransformPacket (data : byte array) : bool =
     match data.Length >= 4 with
     | false -> false
@@ -297,8 +311,11 @@ let private decryptCiphertext (encryption : SmbEncryption) (parsed : TransformPa
 
 
 ///
+/// <summary>
 /// Decrypt a TRANSFORM_HEADER packet back to the plain SMB2 message.
 /// AesCcm/AesGcm raise CryptographicException on tag mismatch (wrong key or tamper).
+/// </summary>
+///
 let decryptSmbMessage (encryption : SmbEncryption) (transformPacket : byte array) : Result<byte array, AuthError> =
     match parseTransform encryption.Cipher transformPacket with
     | Error e -> e |> Error

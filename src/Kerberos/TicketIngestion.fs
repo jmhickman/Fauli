@@ -21,6 +21,7 @@ type TicketParseError =
 
 ///
 /// Parsed credential info from one KrbCredInfo entry in a .kirbi file.
+///
 type KirbiCredInfo =
     { sessionKey : Key
       clientName : string list
@@ -33,6 +34,7 @@ type KirbiCredInfo =
 
 ///
 /// Binary reader state for .ccache parsing.
+///
 type CcacheReader =
     { data : byte array
       pos : int }
@@ -40,6 +42,7 @@ type CcacheReader =
 
 ///
 /// Parsed credential from a .ccache file.
+///
 type CcacheCredential =
     { clientName : string list
       clientRealm : string
@@ -59,12 +62,14 @@ type private CcachePrincipals =
 
 ///
 /// Mutable byte buffer used only at the serialization edge.
+///
 type private CcacheWriter =
     { buffer : ResizeArray<byte> }
 
 
 ///
 /// Kerberos string component from a BER name-string element.
+///
 let private kerberosStringFromBer (str : BerValue) : string option =
     match str with
     | BerGeneralString s -> Some s
@@ -74,6 +79,7 @@ let private kerberosStringFromBer (str : BerValue) : string option =
 
 ///
 /// SEQUENCE body under a context tag, when present.
+///
 let private sequenceAt (items : BerValue list) (tag : int) : BerValue list option =
     match contextAt items tag with
     | Some (BerSequence ss) -> Some ss
@@ -82,6 +88,7 @@ let private sequenceAt (items : BerValue list) (tag : int) : BerValue list optio
 
 ///
 /// GeneralString under a context tag, when present.
+///
 let private generalStringAt (items : BerValue list) (tag : int) : string option =
     match contextAt items tag with
     | Some (BerGeneralString s) -> Some s
@@ -100,6 +107,7 @@ let private parsePrincipalName (items : BerValue list) : string list =
 
 ///
 /// True when the server principal names a TGT (krbtgt/...).
+///
 let private isTgtServerName (serverName : string list) : bool =
     match serverName with
     | [] -> true
@@ -107,12 +115,10 @@ let private isTgtServerName (serverName : string list) : bool =
 
 
 ///
-/// Parse an EncryptionKey from BER (RFC 4120 §7.5.1).
-/// [0] keytype (Int32), [1] keyvalue (OCTET STRING)
+/// Parse an EncryptionKey from BER (RFC 4120 §7.5.1): [0] keytype (Int32),
+/// [1] keyvalue (OCTET STRING). A missing keytype yields None and an empty
+/// keyvalue is rejected; the Kerberos-side variants accept an empty key.
 ///
-/// Variant D (owner ruling C: variants kept, no merge): missing keytype yields
-/// None and an empty keyvalue is REJECTED — the Kerberos-side variants accept
-/// an empty key. See Auth.extractSessionKeyBytes for the other variants.
 let private parseEncryptionKey (v : BerValue) : Key option =
     match v with
     | BerSequence kf ->
@@ -131,6 +137,7 @@ let private parseEncryptionKey (v : BerValue) : Key option =
 
 ///
 /// Encryption key under context tag 0 of KrbCredInfo (sequence or bare).
+///
 let private sessionKeyFromCredInfo (items : BerValue list) : Key =
     let fallback =
         { enctype = EncryptionType.AES256_CTS_HMAC_SHA1_96
@@ -143,6 +150,7 @@ let private sessionKeyFromCredInfo (items : BerValue list) : Key =
 
 ///
 /// Find the TGT credential among parsed KrbCredInfo entries.
+///
 let private findTgtInKirbi (creds : KirbiCredInfo list) : Result<KirbiCredInfo, TicketParseError> =
     let isKirbiTgt (c : KirbiCredInfo) = isTgtServerName c.serverName
     match creds |> List.tryFind isKirbiTgt with
@@ -180,6 +188,7 @@ let private parseKrbCredInfo (items : BerValue list) : KirbiCredInfo option =
 
 ///
 /// Attach raw ticket TLV bytes by index to each credential info.
+///
 let private pairCredWithTicket (rawTickets : byte array list) (index : int) (cred : KirbiCredInfo) : KirbiCredInfo =
     let ticketBytes =
         match index < List.length rawTickets with
@@ -190,6 +199,7 @@ let private pairCredWithTicket (rawTickets : byte array list) (index : int) (cre
 
 ///
 /// Parse SEQUENCE OF KrbCredInfo into domain records.
+///
 let private parseKrbCredInfoList (ticketInfos : BerValue list) : KirbiCredInfo list =
     let fromInfo info =
         match info with
@@ -200,6 +210,7 @@ let private parseKrbCredInfoList (ticketInfos : BerValue list) : KirbiCredInfo l
 
 ///
 /// Advance past a high-tag-number tag encoding.
+///
 let private skipHighTagNumber (data : byte array) (pos : int) : int =
     let rec loop p =
         match data.[p] &&& 0x80uy <> 0uy with
@@ -210,10 +221,10 @@ let private skipHighTagNumber (data : byte array) (pos : int) : int =
 
 ///
 /// Decode definite BER length at lenBytePos → (contentStart, contentEnd).
-/// Deliberate leniency contract — lenientBer policy (see Fauli.Wire):
-/// indefinite 0x80 and zero-octet long forms read as length 0, octet counts
-/// up to 15 accepted; truncation maps into this boundary's ParseError channel
-/// (total-function rule, plan §6 — it previously threw IndexOutOfRange).
+/// Lenient stance (lenientBer policy, see Fauli.Wire): indefinite 0x80 and
+/// zero-octet long forms read as length 0, octet counts up to 15 accepted;
+/// truncation maps into this boundary's ParseError channel.
+///
 let private decodeDefiniteLength (data : byte array) (lenBytePos : int) : Result<int * int, TicketParseError> =
     match decodeLength lenientBer data lenBytePos with
     | Ok (length, contentStart) -> Ok(contentStart, contentStart + length)
@@ -222,6 +233,7 @@ let private decodeDefiniteLength (data : byte array) (lenBytePos : int) : Result
 
 ///
 /// Returns (contentStart, contentEnd) for the TLV at pos.
+///
 let private parseTlvBytes (data : byte array) (pos : int) : Result<int * int, TicketParseError> =
     let tagByte = data.[pos]
     let afterTag = pos + 1
@@ -235,6 +247,7 @@ let private parseTlvBytes (data : byte array) (pos : int) : Result<int * int, Ti
 
 ///
 /// List of (tlvStart, nextPos) for each item in a BER sequence span.
+///
 let private parseSequenceItems (data : byte array) (start : int) (end_ : int) : Result<(int * int) list, TicketParseError> =
     let rec loop pos acc =
         match pos >= end_ with
@@ -248,6 +261,7 @@ let private parseSequenceItems (data : byte array) (start : int) (end_ : int) : 
 
 ///
 /// Locate context [2] (tickets) inside a KRB-CRED SEQUENCE item list.
+///
 let private findTicketsContextOffset (rawData : byte array) (seqItems : (int * int) list) : int option =
     let isTicketsContext (tlvStart, _) =
         match rawData.[tlvStart] = 0xA2uy with
@@ -258,6 +272,7 @@ let private findTicketsContextOffset (rawData : byte array) (seqItems : (int * i
 
 ///
 /// Extract full Ticket TLVs from the original KRB-CRED bytes.
+///
 let private extractRawTickets (rawData : byte array) : Result<byte array list, TicketParseError> =
     match parseTlvBytes rawData 0 with
     | Error e -> e |> Error
@@ -287,6 +302,7 @@ let private extractRawTickets (rawData : byte array) : Result<byte array list, T
 
 ///
 /// EncryptedData fields: etype + cipher octets from enc-part [3].
+///
 let private encryptedDataParts (encPartVal : BerValue) : int * byte array =
     match encPartVal with
     | BerSequence ep -> integerAtOr ep 0 0, octetStringAtOrEmpty ep 2
@@ -295,12 +311,14 @@ let private encryptedDataParts (encPartVal : BerValue) : int * byte array =
 
 ///
 /// Ticket-info SEQUENCE OF KrbCredInfo under EncKrbCredPart [0].
+///
 let private ticketInfoSequence (encFields : BerValue list) : BerValue list =
     defaultArg (sequenceAt encFields 0) []
 
 
 ///
 /// Build credential list with paired ticket TLVs from a parsed EncKrbCredPart.
+///
 let private credentialsFromEncKrbCredPart (rawData : byte array) (encFields : BerValue list) : Result<KirbiCredInfo, TicketParseError> =
     match extractRawTickets rawData with
     | Error e -> e |> Error
@@ -312,6 +330,7 @@ let private credentialsFromEncKrbCredPart (rawData : byte array) (encFields : Be
 
 ///
 /// Continue kirbi parse after outer KRB-CRED SEQUENCE is obtained.
+///
 let private parseKirbiFromCredSequence (rawData : byte array) (fields : BerValue list) : Result<KirbiCredInfo, TicketParseError> =
     let encPartVal = defaultArg (contextAt fields 3) (BerSequence [])
     let _, cipherBytes = encryptedDataParts encPartVal
@@ -325,7 +344,10 @@ let private parseKirbiFromCredSequence (rawData : byte array) (fields : BerValue
 
 
 ///
+/// <summary>
 /// Parse a .kirbi file (KRB-CRED, APPLICATION 22) and extract the TGT credential.
+/// </summary>
+///
 let parseKirbi (rawData : byte array) : Result<KirbiCredInfo, TicketParseError> =
     try
         match rawData.Length < 4 with
@@ -360,6 +382,7 @@ let private ccacheReadByte (r : CcacheReader) : Result<byte * CcacheReader, Tick
 
 ///
 /// Read a big-endian uint16 (network byte order).
+///
 let private ccacheReadUint16 (r : CcacheReader) : Result<uint16 * CcacheReader, TicketParseError> =
     match ccacheReadBytes r 2 with
     | Error e -> e |> Error
@@ -368,6 +391,7 @@ let private ccacheReadUint16 (r : CcacheReader) : Result<uint16 * CcacheReader, 
 
 ///
 /// Read a big-endian uint32 (network byte order).
+///
 let private ccacheReadUint32 (r : CcacheReader) : Result<uint32 * CcacheReader, TicketParseError> =
     match ccacheReadBytes r 4 with
     | Error e -> e |> Error
@@ -377,6 +401,7 @@ let private ccacheReadUint32 (r : CcacheReader) : Result<uint32 * CcacheReader, 
 
 ///
 /// Read a CountedOctetString: uint32 length + that many bytes.
+///
 let private ccacheReadCountedOctetString (r : CcacheReader) : Result<byte array * CcacheReader, TicketParseError> =
     match ccacheReadUint32 r with
     | Error e -> e |> Error
@@ -385,6 +410,7 @@ let private ccacheReadCountedOctetString (r : CcacheReader) : Result<byte array 
 
 ///
 /// Read a CountedOctetString as ASCII string.
+///
 let private ccacheReadString (r : CcacheReader) : Result<string * CcacheReader, TicketParseError> =
     match ccacheReadCountedOctetString r with
     | Error e -> e |> Error
@@ -393,6 +419,7 @@ let private ccacheReadString (r : CcacheReader) : Result<string * CcacheReader, 
 
 ///
 /// Parse a ccache Principal (version 4).
+///
 let private ccacheReadComponents (count : int) (r : CcacheReader) : Result<string list * CcacheReader, TicketParseError> =
     let rec loop i acc reader =
         match i >= count with
@@ -407,6 +434,7 @@ let private ccacheReadComponents (count : int) (r : CcacheReader) : Result<strin
 ///
 /// Parse a ccache Principal (version 4): name-type, component count, realm,
 /// then the counted component strings.
+///
 let private ccacheReadPrincipal (r : CcacheReader) : Result<(int * string list * string) * CcacheReader, TicketParseError> =
     result {
         let! nameType, r = ccacheReadUint32 r
@@ -418,12 +446,12 @@ let private ccacheReadPrincipal (r : CcacheReader) : Result<(int * string list *
 
 
 ///
-/// Parse a KeyBlockV4: enctype ONCE, 16-bit, then a 32-bit keyblock length.
-/// Widths byte-pinned 2026-12-21 against MIT kinit output (lab-low.ccache
-/// carries 0012 | 00000020 | 32-byte aes256 key): the length is 32-bit in
-/// every ccache version (v1/v2 use 16-bit lengths); the enctype stays
-/// 16-bit in v4. The duplicate enctype is version-3-only; the version gate
-/// (parseCcacheVersioned) rejects other versions.
+/// Parse a KeyBlockV4: enctype once (16-bit), then a 32-bit keyblock
+/// length. The length is 32-bit in every ccache version (v1/v2 use 16-bit
+/// lengths); the enctype stays 16-bit in v4. The duplicate enctype is
+/// version-3-only; the version check in parseCcacheVersioned rejects other
+/// versions.
+///
 let private ccacheReadKeyBlockV4 (r : CcacheReader) : Result<Key * CcacheReader, TicketParseError> =
     result {
         let! keyType, r = ccacheReadUint16 r
@@ -438,6 +466,7 @@ let private ccacheReadKeyBlockV4 (r : CcacheReader) : Result<Key * CcacheReader,
 
 ///
 /// Parse an Address: addrtype (uint16), addrdata (CountedOctetString).
+///
 let private ccacheReadAddress (r : CcacheReader) : Result<CcacheReader, TicketParseError> =
     result {
         let! _addrType, r = ccacheReadUint16 r
@@ -448,6 +477,7 @@ let private ccacheReadAddress (r : CcacheReader) : Result<CcacheReader, TicketPa
 
 ///
 /// Parse an AuthData: authtype (uint16), authdata (CountedOctetString).
+///
 let private ccacheReadAuthData (r : CcacheReader) : Result<CcacheReader, TicketParseError> =
     result {
         let! _authType, r = ccacheReadUint16 r
@@ -458,6 +488,7 @@ let private ccacheReadAuthData (r : CcacheReader) : Result<CcacheReader, TicketP
 
 ///
 /// Skip N address records.
+///
 let private ccacheSkipAddresses (count : int) (r : CcacheReader) : Result<CcacheReader, TicketParseError> =
     let rec loop i reader =
         match i >= count with
@@ -471,6 +502,7 @@ let private ccacheSkipAddresses (count : int) (r : CcacheReader) : Result<Ccache
 
 ///
 /// Skip N authdata records.
+///
 let private ccacheSkipAuthData (count : int) (r : CcacheReader) : Result<CcacheReader, TicketParseError> =
     let rec loop i reader =
         match i >= count with
@@ -488,6 +520,7 @@ let private ccacheSkipAuthData (count : int) (r : CcacheReader) : Result<CcacheR
 /// auth-data lists, and the two ticket blobs. One step body: the sequence is
 /// the record layout, not twelve concepts. Returns end-time, the first ticket
 /// bytes, and the advanced reader.
+///
 let private ccacheReadCredentialTail (r : CcacheReader) : Result<uint32 * byte array * CcacheReader, TicketParseError> =
     result {
         let! _authTime, r = ccacheReadUint32 r
@@ -504,8 +537,11 @@ let private ccacheReadCredentialTail (r : CcacheReader) : Result<uint32 * byte a
         let! _secondTicket, r = ccacheReadCountedOctetString r
         return (endTimeTs, ticketBytes, r)
     }
+
+
 ///
 /// Skip an entire config credential (X-CACHECONF) without materializing it.
+///
 let private skipConfigAfterKey (r3 : CcacheReader) : Result<CcacheReader, TicketParseError> =
     match ccacheReadCredentialTail r3 with
     | Error e -> e |> Error
@@ -520,6 +556,7 @@ let private ccacheSkipConfigCredential (r : CcacheReader) : Result<CcacheReader,
 
 ///
 /// Find the TGT credential among parsed ccache credentials.
+///
 let private findTgtInCcache (creds : CcacheCredential list) : Result<CcacheCredential, TicketParseError> =
     let isCcacheTgt (c : CcacheCredential) = isTgtServerName c.serverName
     match creds |> List.tryFind isCcacheTgt with
@@ -529,6 +566,7 @@ let private findTgtInCcache (creds : CcacheCredential list) : Result<CcacheCrede
 
 ///
 /// Convert a Unix timestamp (seconds since epoch) to DateTime UTC.
+///
 let private unixTimestampToDateTime (ts : uint32) : DateTime option =
     match ts with
     | 0u -> None
@@ -537,6 +575,7 @@ let private unixTimestampToDateTime (ts : uint32) : DateTime option =
 
 ///
 /// Materialize one non-config credential from principals + remaining body.
+///
 let private credentialFromTail (principals : CcachePrincipals) (sessionKey : Key) (endTimeTs : uint32) (ticketBytes : byte array) (r15 : CcacheReader) : CcacheCredential * CcacheReader =
     { CcacheCredential.clientName = principals.clientName
       clientRealm = principals.clientRealm
@@ -562,6 +601,7 @@ let private ccacheBuildCredential (principals : CcachePrincipals) (r : CcacheRea
 
 ///
 /// Read one credential entry; None means stop (EOF / parse failure).
+///
 let private credentialFromServer (principals : CcachePrincipals) (r2 : CcacheReader) : (CcacheCredential option * CcacheReader) option =
     match principals.serverRealm with
     | "X-CACHECONF:" ->
@@ -596,6 +636,7 @@ let private ccacheTryReadOneCredential (r : CcacheReader) : (CcacheCredential op
 
 ///
 /// Parse all credential entries until EOF or a hard parse failure.
+///
 let private ccacheReadAllCredentials (r : CcacheReader) : CcacheCredential list =
     let rec loop acc reader =
         match ccacheTryReadOneCredential reader with
@@ -607,6 +648,7 @@ let private ccacheReadAllCredentials (r : CcacheReader) : CcacheCredential list 
 
 ///
 /// Skip header tag entries after the mini-header.
+///
 let private ccacheSkipHeaders (remaining : int) (r : CcacheReader) : CcacheReader =
     let rec loop left reader =
         match left <= 0 || reader.pos + 4 > reader.data.Length with
@@ -619,6 +661,7 @@ let private ccacheSkipHeaders (remaining : int) (r : CcacheReader) : CcacheReade
 
 ///
 /// Parse ccache v4 body after version bytes have been validated.
+///
 let private tgtFromCredentials (afterPrincipal : CcacheReader) : Result<CcacheCredential, TicketParseError> =
     match ccacheReadAllCredentials afterPrincipal with
     | [] -> InvalidCcacheFormat |> Error
@@ -647,7 +690,10 @@ let private parseCcacheVersioned (rawData : byte array) : Result<CcacheCredentia
 
 
 ///
+/// <summary>
 /// Parse a .ccache file (MIT credential cache, version 4) and extract the TGT credential.
+/// </summary>
+///
 let parseCcache (rawData : byte array) : Result<CcacheCredential, TicketParseError> =
     match rawData.Length < 6 with
     | true -> InvalidCcacheFormat |> Error
@@ -691,6 +737,7 @@ let private writeCountedBytes (w : CcacheWriter) (b : byte array) : unit =
 
 ///
 /// Client principal name components from an optional cname BER value.
+///
 let private cnameComponentsFromTgt (tgt : TgtResult) : string list =
     match tgt.cname with
     | Some (BerSequence fields) ->
@@ -706,9 +753,10 @@ let private toUnixTimestamp (dt : DateTime) : uint32 =
 
 
 ///
-/// Write mini-header + default header entry for ccache v4, byte-matched to
-/// MIT kinit output (lab-low.ccache): version 0x0504, header length 16-bit
-/// (12), one header entry tag=1 taglen=8 with eight zero data bytes.
+/// Write mini-header + default header entry for ccache v4: version 0x0504,
+/// 16-bit header length (12), one header entry tag=1 taglen=8 with eight
+/// zero data bytes.
+///
 let private writeCcacheHeader (w : CcacheWriter) : unit =
     writeUint16BE w 0x0504us
     writeUint16BE w 12us
@@ -719,6 +767,7 @@ let private writeCcacheHeader (w : CcacheWriter) : unit =
 
 ///
 /// Write a simple one-component principal (name_type=1).
+///
 let private writeSimplePrincipal (w : CcacheWriter) (realm : string) (name : string) : unit =
     writeUint32BE w 1u
     writeUint32BE w 1u
@@ -728,6 +777,7 @@ let private writeSimplePrincipal (w : CcacheWriter) (realm : string) (name : str
 
 ///
 /// Write krbtgt/REALM server principal (NT-SRV-INST).
+///
 let private writeKrbtgtPrincipal (w : CcacheWriter) (realm : string) : unit =
     writeUint32BE w 2u
     writeUint32BE w 2u
@@ -737,9 +787,9 @@ let private writeKrbtgtPrincipal (w : CcacheWriter) (realm : string) : unit =
 
 
 ///
-/// Write KeyBlockV4 for the TGT session key: enctype ONCE (16-bit) then a
-/// 32-bit keyblock length (mirror of ccacheReadKeyBlockV4; byte-pinned to
-/// MIT kinit output 2026-12-21).
+/// Write KeyBlockV4 for the TGT session key: enctype once (16-bit) then a
+/// 32-bit keyblock length (mirror of ccacheReadKeyBlockV4).
+///
 let private writeSessionKeyBlock (w : CcacheWriter) (tgt : TgtResult) : unit =
     let keyBytes = tgt.sessionKey.contents
     writeUint16BE w (uint16 tgt.sessionKeyType)
@@ -749,6 +799,7 @@ let private writeSessionKeyBlock (w : CcacheWriter) (tgt : TgtResult) : unit =
 
 ///
 /// Write credential timestamps derived from TGT server time.
+///
 let private writeCredentialTimestamps (w : CcacheWriter) (tgt : TgtResult) : unit =
     let now = DateTime.UtcNow
     let startTime = defaultArg tgt.serverTime now
@@ -764,6 +815,7 @@ let private writeCredentialTimestamps (w : CcacheWriter) (tgt : TgtResult) : uni
 
 ///
 /// Serialize a TgtResult back to a .ccache v4 byte array.
+///
 let internal writeCcache (tgt : TgtResult) : byte array =
     let w = createCcacheWriter ()
     let crealm = defaultArg tgt.crealm "UNKNOWN"
@@ -786,6 +838,7 @@ let internal writeCcache (tgt : TgtResult) : byte array =
 
 ///
 /// Convert a parsed KirbiCredInfo to a TgtResult for use with getServiceTicket.
+///
 let private kirbiToTgtResult (cred : KirbiCredInfo) : TgtResult =
     { TgtResult.ticketBytes = cred.ticketBytes
       sessionKey = cred.sessionKey
@@ -797,6 +850,7 @@ let private kirbiToTgtResult (cred : KirbiCredInfo) : TgtResult =
 
 ///
 /// Convert a parsed CcacheCredential to a TgtResult for use with getServiceTicket.
+///
 let private ccacheToTgtResult (cred : CcacheCredential) : TgtResult =
     { TgtResult.ticketBytes = cred.ticketBytes
       sessionKey = cred.sessionKey
@@ -808,6 +862,7 @@ let private ccacheToTgtResult (cred : CcacheCredential) : TgtResult =
 
 ///
 /// Reject expired TGTs; otherwise return the built TgtResult.
+///
 let private tgtResultIfNotExpired (endtime : DateTime option) (tgt : TgtResult) : Result<TgtResult, AuthError> =
     match endtime with
     | Some dt when dt < DateTime.UtcNow -> KerberosTGTExpired |> Error
@@ -816,6 +871,7 @@ let private tgtResultIfNotExpired (endtime : DateTime option) (tgt : TgtResult) 
 
 ///
 /// Map TicketParseError to AuthError for the solver boundary.
+///
 let private mapTicketParseError (err : TicketParseError) : AuthError =
     match err with
     | ParseError msg -> UnexpectedError msg
@@ -828,6 +884,7 @@ let private mapTicketParseError (err : TicketParseError) : AuthError =
 
 ///
 /// Continue after a successful kirbi parse.
+///
 let private continueAfterKirbiParse (parsed : Result<KirbiCredInfo, TicketParseError>) : Result<TgtResult, AuthError> =
     match parsed with
     | Error e -> mapTicketParseError e |> Error
@@ -836,6 +893,7 @@ let private continueAfterKirbiParse (parsed : Result<KirbiCredInfo, TicketParseE
 
 ///
 /// Continue after a successful ccache parse.
+///
 let private continueAfterCcacheParse (parsed : Result<CcacheCredential, TicketParseError>) : Result<TgtResult, AuthError> =
     match parsed with
     | Error e -> mapTicketParseError e |> Error
@@ -844,6 +902,7 @@ let private continueAfterCcacheParse (parsed : Result<CcacheCredential, TicketPa
 
 ///
 /// Parse a .kirbi file and extract the TGT as a TgtResult.
+///
 let internal extractTgtFromKirbi (rawData : byte array) : Result<TgtResult, AuthError> =
     rawData
     |> parseKirbi
@@ -852,6 +911,7 @@ let internal extractTgtFromKirbi (rawData : byte array) : Result<TgtResult, Auth
 
 ///
 /// Parse a .ccache file and extract the TGT as a TgtResult.
+///
 let internal extractTgtFromCcache (rawData : byte array) : Result<TgtResult, AuthError> =
     rawData
     |> parseCcache

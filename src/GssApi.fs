@@ -11,8 +11,8 @@ open Fauli.Constants
 
 
 ///
-/// OID TLV (tag 6, primitive) — the repeated inline construct this module
-/// previously spelled out five times.
+/// OID TLV (tag 6, primitive).
+///
 let private derOid (oid : byte array) : byte array =
     derTlv (derTag 0 false 6) oid
 
@@ -50,21 +50,25 @@ let private rawOidValue (oidStr : string) : byte array =
 
 ///
 /// Kerberos mechanism OID: 1.2.840.113554.1.2.2
+///
 let private krb5Oid = rawOidValue krb5MechOid
 
 
 ///
 /// MS Kerberos 5 OID (for SPNEGO mechTypes): 1.2.840.113554.1.2.2.1
+///
 let private msKrb5Oid = rawOidValue msKrb5MechOid
 
 
 ///
 /// SPNEGO mechanism OID: 1.3.6.1.5.5.2
+///
 let private spnegoOid = rawOidValue snegoMechOid
 
 
 ///
 /// NTLMSSP OID: 1.3.6.1.4.1.311.2.2.10
+///
 let private ntlmOid = rawOidValue ntlmsspMechOid
 
 
@@ -119,11 +123,13 @@ let internal wrapNtlmNegTokenResp (ntlmType3 : byte array) : byte array =
 
 ///
 /// GSS-API response token (AP-REP or KRB-ERROR) extracted from a SPNEGO blob.
+///
 type GssResponseToken = GssResponseToken of byte array
 
 
 ///
 /// Classification of a GSS response token: AP-REP, KRB-ERROR, or no response.
+///
 type GssNegotiationOutcome =
     | ApRep of GssResponseToken
     | KrbError of int
@@ -132,6 +138,7 @@ type GssNegotiationOutcome =
 
 ///
 /// Final establishment result for SMB signing key material after SESSION_SETUP.
+///
 type SmbGssKeyEstablishment =
     | SessionKeyReady of byte array
     | KerberosRejected of int
@@ -164,6 +171,7 @@ let internal buildSpnegoToken (apReq : byte array) : byte array =
 
 ///
 /// SPNEGO negotiation state from the server's support byte.
+///
 type SnegoState =
     | AcceptCompleted  /// Authentication succeeded; mechToken contains the server's GSS-API token
     | RequestMic       /// Server requests a message integrity code (MIC)
@@ -210,6 +218,7 @@ let private readDerLengthAt (data : byte array) (offset : int) : (int * int) opt
 
 ///
 /// One TLV at `pos`: `(tag, content, nextPos)`.
+///
 let private readTlvAt (data : byte array) (pos : int) : (byte * byte array * int) option =
     match pos < data.Length, readDerLengthAt data (pos + 1) with
     | true, Some (contentStart, contentLen) when contentLen >= 0 && contentStart + contentLen <= data.Length ->
@@ -220,6 +229,7 @@ let private readTlvAt (data : byte array) (pos : int) : (byte * byte array * int
 
 ///
 /// Extract OCTET STRING value bytes from a context-tagged field whose content is an OCTET STRING TLV.
+///
 let private unwrapOctetFromContextValue (value : byte array) : byte array option =
     match value.Length < 2, value.Length >= 1 && value.[0] = berOctetString with
     | true, _ ->
@@ -234,6 +244,7 @@ let private unwrapOctetFromContextValue (value : byte array) : byte array option
 
 ///
 /// Slice content under a constructed tag when the buffer starts with that tag.
+///
 let private unwrapTaggedContent (expectedTag : byte) (data : byte array) : byte array =
     match data.Length > 0 && data.[0] = expectedTag, readDerLengthAt data 1 with
     | true, Some (s, l) when s + l <= data.Length -> Array.sub data s l
@@ -242,6 +253,7 @@ let private unwrapTaggedContent (expectedTag : byte) (data : byte array) : byte 
 
 ///
 /// Unwrap outer NegTokenResp context [0] or [1] when present (RFC 4178).
+///
 let private unwrapOuterNegTokenContext (data : byte array) : byte array =
     match data.Length > 0, data.Length > 0 && (data.[0] = 0xA0uy || data.[0] = 0xA1uy) with
     | true, true -> unwrapTaggedContent data.[0] data
@@ -250,12 +262,14 @@ let private unwrapOuterNegTokenContext (data : byte array) : byte array =
 
 ///
 /// Unwrap SEQUENCE body when present.
+///
 let private unwrapSequenceBody (data : byte array) : byte array =
     unwrapTaggedContent berSequence data
 
 
 ///
 /// Accumulated fields from a negTokenResp SEQUENCE walk.
+///
 type private NegTokenRespFields =
     { negStateByte : byte option
       responseToken : byte array option }
@@ -268,12 +282,14 @@ let private emptyNegTokenRespFields : NegTokenRespFields =
 
 ///
 /// True when content is a BER ENUMERATED (tag 0x0A) carrying the negState value.
+///
 let private isEnumeratedContent (value : byte array) : bool =
     value.Length >= 2 && value.[0] = 0x0Auy
 
 
 ///
 /// ENUMERATED payload byte (last content octet per DER small enums).
+///
 let private enumeratedValueByte (value : byte array) : byte =
     value.[value.Length - 1]
 
@@ -297,6 +313,7 @@ let private applyNegTokenRespField (fields : NegTokenRespFields) (tag : byte) (v
 
 ///
 /// Walk the negTokenResp SEQUENCE body and collect negState + responseToken.
+///
 let private collectNegTokenRespFields (seqBody : byte array) : NegTokenRespFields =
     let rec loop pos fields =
         match readTlvAt seqBody pos with
@@ -308,6 +325,7 @@ let private collectNegTokenRespFields (seqBody : byte array) : NegTokenRespField
 
 ///
 /// Map optional support byte onto SnegoState.
+///
 let private snegoStateFromFields (fields : NegTokenRespFields) : SnegoState =
     match fields.negStateByte with
     | Some b -> parseSnegoState b
@@ -316,6 +334,7 @@ let private snegoStateFromFields (fields : NegTokenRespFields) : SnegoState =
 
 ///
 /// Structural parse of a SPNEGO NegTokenResp body (after outer unwraps).
+///
 let private parseNegTokenRespBody (seqBody : byte array) : SnegoState * byte array option =
     let fields = collectNegTokenRespFields seqBody
     snegoStateFromFields fields, fields.responseToken
@@ -360,12 +379,14 @@ let internal extractResponseToken (mechTokenValue : byte array) : byte array opt
 
 ///
 /// Strip outer wrappers and return AP-REP bytes suitable for BER parse + decrypt.
+///
 let private sliceFromIndex (gssToken : byte array) (i : int) : byte array =
     Array.sub gssToken i (gssToken.Length - i)
 
 
 ///
 /// Locate AP-REP (0x6F) or SEQUENCE (0x30) after a GSS wrapper OID.
+///
 let private findApRepOffsetAfterOid (gssToken : byte array) : int option =
     let findFrom = min 15 (gssToken.Length - 2)
     let isApRepOrSequence i =
@@ -376,6 +397,7 @@ let private findApRepOffsetAfterOid (gssToken : byte array) : int option =
 
 ///
 /// Last-resort: scan for APPLICATION 15 AP-REP tag.
+///
 let private findApRepByScan (gssToken : byte array) : byte array option =
     match Array.tryFindIndex (fun b -> b = 0x6Fuy) gssToken with
     | Some i -> Some (sliceFromIndex gssToken i)
@@ -398,6 +420,7 @@ let internal stripGssApRepWrapper (gssToken : byte array) : byte array option =
 
 ///
 /// Prefer a raw AP-REP token; otherwise unwrap nested response tokens.
+///
 let private apRepFromMechToken (mt : byte array) : byte array option =
     match mt.Length > 0 && mt.[0] = 0x6Fuy with
     | true -> Some mt
@@ -419,7 +442,10 @@ let internal extractApRepToken (blob : byte array) : byte array option =
 
 
 ///
+/// <summary>
 /// OCTET STRING payload when the value is (or unwraps to) one.
+/// </summary>
+///
 let rec private tryAsOctetString (v : BerValue) : byte array option =
     match v with
     | BerOctetString b -> Some b
@@ -429,7 +455,10 @@ let rec private tryAsOctetString (v : BerValue) : byte array option =
 
 
 ///
+/// <summary>
 /// SEQUENCE fields when the value is (or unwraps to) a SEQUENCE.
+/// </summary>
+///
 let rec private tryAsSequenceFields (v : BerValue) : BerValue list option =
     match v with
     | BerSequence fields -> Some fields
@@ -439,6 +468,7 @@ let rec private tryAsSequenceFields (v : BerValue) : BerValue list option =
 
 ///
 /// EncryptedData.cipher [2] and etype [0] from an EncryptedData value.
+///
 let private encryptedDataEtypeAndCipher (encPart : BerValue) : (int * byte array) option =
     match tryAsSequenceFields encPart with
     | None -> None
@@ -458,6 +488,7 @@ let private encryptedDataEtypeAndCipher (encPart : BerValue) : (int * byte array
 
 ///
 /// AP-REP.enc-part [2] from a parsed AP-REP body.
+///
 let private apRepEncPart (apRep : BerValue) : BerValue option =
     match tryAsSequenceFields apRep with
     | None -> None
@@ -466,6 +497,7 @@ let private apRepEncPart (apRep : BerValue) : BerValue option =
 
 ///
 /// Locate EncryptedData.cipher (+ etype) inside raw AP-REP bytes via structure.
+///
 let private locateApRepCipher (apRepBytes : byte array) : (int * byte array) option =
     match apRepEncPart (parseBer apRepBytes) with
     | None -> None
@@ -473,12 +505,10 @@ let private locateApRepCipher (apRepBytes : byte array) : (int * byte array) opt
 
 
 ///
-/// EncryptionKey.keyvalue [1] — the raw key octets.
+/// EncryptionKey.keyvalue [1] — the raw key octets. A key that is not a
+/// SEQUENCE falls back to being treated as a raw OCTET STRING; no keytype
+/// is extracted.
 ///
-/// EncryptionKey keyvalue bytes. Variant C (owner ruling C: variants kept, no
-/// merge): a key that is not a SEQUENCE falls back to being treated as a raw
-/// OCTET STRING; no keytype is extracted. See Auth.extractSessionKeyBytes for
-/// the other variants.
 let private encryptionKeyValue (key : BerValue) : byte array option =
     match tryAsSequenceFields key with
     | None -> tryAsOctetString key
@@ -490,6 +520,7 @@ let private encryptionKeyValue (key : BerValue) : byte array option =
 
 ///
 /// EncAPRepPart.subkey [2] keyvalue, when present.
+///
 let private subkeyFromEncApRepPart (part : BerValue) : byte array option =
     match tryAsSequenceFields part with
     | None -> None
@@ -501,12 +532,14 @@ let private subkeyFromEncApRepPart (part : BerValue) : byte array option =
 
 ///
 /// Extract optional subkey from decrypted EncAPRepPart plaintext.
+///
 let private findSubkeyInPlaintext (plain : byte array) : byte array option =
     subkeyFromEncApRepPart (parseBer plain)
 
 
 ///
 /// Wrap optional AP-REP bytes as a GSS response token.
+///
 let private extractGssToken (blob : byte array) : GssResponseToken option =
     match extractApRepToken blob with
     | None -> None
@@ -515,6 +548,7 @@ let private extractGssToken (blob : byte array) : GssResponseToken option =
 
 ///
 /// Heuristic: treat tokens carrying KRB-ERROR markers as errors.
+///
 let private classifyGssToken (GssResponseToken bytes) : GssNegotiationOutcome =
     let prefix = Array.take (min 20 bytes.Length) bytes
     let hasErrorCode =
@@ -539,6 +573,7 @@ let private tryDecryptEncApRepPart (keyBytes : byte array) (etype : int) (cipher
 
 ///
 /// Accept only subkeys that are at least 16 bytes (SMB signing material floor).
+///
 let private acceptSubkey (sk : byte array) : byte array option =
     match sk.Length >= 16 with
     | true -> Some sk

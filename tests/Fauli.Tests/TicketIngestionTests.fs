@@ -122,8 +122,7 @@ let private buildMinimalCcache (serverNameComponents : string list) : byte array
     for comp in serverNameComponents do
         writeCountedString comp
 
-    // KeyBlockV4: keytype=18 (16-bit), keylen=32 (32-bit) — widths byte-pinned
-    // to MIT kinit output (lab-low.ccache), re-pinned 2026-12-21
+    // KeyBlockV4: keytype=18 (16-bit), keylen=32 (32-bit) — MIT v4 widths.
     let keyBytes = Array.init 32 (fun i -> byte (i + 1))
     writeUint16BE 18us
     writeUint32BE 32u
@@ -477,9 +476,8 @@ let private realCcacheBytes =
 
 [<Fact>]
 let ``parseCcache handles real ccache file (version 4)`` () =
-    // Kerberos ccache format: version 0x0504, header length 12.
-    // 1479 = 1477 pre-fix + 2 extra bytes after the keyblock width repair
-    // (2026-12-21: MIT v4 enctype is 16-bit, keyblock length is 32-bit).
+    // Kerberos ccache format: version 0x0504, header length 12; MIT v4
+    // enctype is 16-bit and the keyblock length is 32-bit.
     Assert.Equal(1479, realCcacheBytes.Length)
     Assert.Equal(0x05uy, realCcacheBytes.[0])
     Assert.Equal(0x04uy, realCcacheBytes.[1])
@@ -558,8 +556,8 @@ let ``writeCcache produces valid version 4 header`` () =
     let ccache = writeCcache tgt
 
     // MiniHeader: file_format_version = 0x0504, 16-bit header length 12,
-    // one header entry tag=1 taglen=8, eight zero data bytes — byte-matched
-    // to MIT kinit output (lab-low.ccache), 2026-12-21.
+    // one header entry tag=1 taglen=8, eight zero data bytes — the MIT v4
+    // shape.
     Assert.Equal(0x05uy, ccache.[0])
     Assert.Equal(0x04uy, ccache.[1])
     Assert.Equal(0x00uy, ccache.[2])
@@ -720,7 +718,7 @@ let ``writeCcache full roundtrip with real .kirbi data`` () =
 
 // ============================================================================
 // 8. Malformed kirbi — truncated BER length bytes must yield an error value,
-//    not an exception (total-function rule, plan §6; Stage 3 ruling B fix).
+//    not an exception (total-function rule).
 // ============================================================================
 
 [<Fact>]

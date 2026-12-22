@@ -1,9 +1,8 @@
 module Fauli.Tests.SmbTransformGcmTests
 
 // SMB 3.1.1 TRANSFORM_HEADER framing (MS-SMB2 2.2.41). Offset 42 carries
-// FLAGS (SMB2_TF_FLAGS_ENCRYPTED = 1) for every suite - the earlier
-// "CipherId at 42" reading was an artifact of CCM's id equalling the
-// flag; Samba closes on any frame carrying 2 there (b90f65c, 2026-12-21).
+// FLAGS (SMB2_TF_FLAGS_ENCRYPTED = 1) for every suite - it is a flag, not a
+// cipher id; Samba closes on any frame carrying 2 there.
 
 open Xunit
 
@@ -39,11 +38,10 @@ let ``GCM transform header carries Flags=1 (ENCRYPTED) and a 12-byte nonce`` () 
     let pkt = encryptSmbMessage enc 0x1122334455667788UL msg
 
     Assert.Equal(0xFDuy, pkt.[0])
-    Assert.Equal<byte>([| 0uy; 0uy |], pkt.[40 .. 41]) // reserved zeros (impacket-on-the-wire pin)
+    Assert.Equal<byte>([| 0uy; 0uy |], pkt.[40 .. 41]) // reserved zeros
     // Offset 42 is FLAGS, not a cipher id: SMB2_TF_FLAGS_ENCRYPTED = 1
-    // for every suite. The old "2 = AES-128-GCM" reading was an artifact
-    // of CCM's cipher id (1) numerically equaling the flag; Samba 4.24
-    // closes the connection on any frame carrying 2 there (2026-12-21).
+    // for every suite; Samba closes the connection on any frame carrying
+    // 2 there.
     Assert.Equal<byte>([| 0x01uy; 0x00uy |], pkt.[42 .. 43]) // SMB2_TF_FLAGS_ENCRYPTED
     // Nonce field is 16 bytes; GCM fills exactly the first 12, rest zero.
     Assert.Equal<byte>([| 0uy; 0uy; 0uy; 0uy |], pkt.[32 .. 35])
@@ -70,10 +68,9 @@ let ``CCM transform header keeps EncryptionAlgorithm=1 with an 11-byte nonce`` (
 [<Fact>]
 let ``cipher selection uses the server's first-listed cipher`` () =
     // MS-SMB2: the server's ENCRYPTION_CAPABILITIES response carries the
-    // selected cipher(s); the client takes the first listed. A client-side
-    // GCM preference was falsified on the wire (the DC arms what the
-    // accepted reference client advertises - CCM - and re-preferencing GCM
-    // declares a cipher the server did not arm; lab 2026-12-21).
+    // selected cipher(s); the client takes the first listed and arms
+    // exactly that - pre-selecting a cipher the server did not list makes
+    // the server reject every encrypted frame.
     let le16 (v : uint16) = System.BitConverter.GetBytes v
     let ctxData = Array.concat [ le16 2us; le16 cipherAes128Ccm; le16 cipherAes128Gcm ]
     Assert.Equal(Some cipherAes128Ccm, firstCipherAt ctxData 0)
@@ -89,11 +86,10 @@ let ``cipher selection uses the server's first-listed cipher`` () =
 
 [<Fact>]
 let ``AES-256-GCM suite is KDF- and seal-complete though unadvertised`` () =
-    // Audit for the owner ruling 2026-12-21: the AES-256 cipher ids are
-    // mapped, the 3.1.1 KDF derives 32-byte keys, and the GCM seal runs
-    // a full round-trip with them. What is NOT implemented is the
-    // negotiate-context ADVERTISEMENT (only ids 2/1 are offered), so a
-    // server can never select 3/4 today - documented gap, not faked.
+    // The AES-256 cipher ids are mapped, the 3.1.1 KDF derives 32-byte
+    // keys, and the GCM seal runs a full round-trip with them. What is NOT
+    // implemented is the negotiate-context ADVERTISEMENT (only ids 2/1 are
+    // offered), so a server can never select 3/4 today.
     let sessionKey = Array.init 16 byte // NTLM-sized session key
     let preauth = Array.init 64 (fun i -> byte i)
     let enc =

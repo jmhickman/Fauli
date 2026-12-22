@@ -8,7 +8,7 @@ open Fauli.Smb.Handler
 // SMB 3.1.1 preauth integrity hash chain ([MS-SMB2] section 3.2.5.2).
 //
 // No spec-published worked values exist anywhere surveyed (MS-SMB2 gives the
-// algorithm text only), so per overseer disposition this family pins:
+// algorithm text only), so this family pins:
 //   1. the spec-text invariants (zero initialization, request-then-response
 //      fold order, SHA-512 chaining, cross-exchange continuation); and
 //   2. cross-implementation vectors computed independently with Python

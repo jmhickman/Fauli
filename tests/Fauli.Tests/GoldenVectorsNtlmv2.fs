@@ -30,8 +30,8 @@ open Fauli.Ntlm.Auth
 // pyspnego fixture tests/data/ntlm/authenticate (MIC c543cc0d…) is a live
 // capture for principal vagrant-domain@DOMAIN.LOCAL whose credentials are
 // not published anywhere in the pyspnego test sources we surveyed — so MIC
-// reconstruction from the fixture is REPORTED-AND-SKIPPED per overseer
-// instruction. What is pinned instead: the MIC placement/zeroing contract
+// reconstruction from the fixture is not possible. What is pinned instead:
+// the MIC placement/zeroing contract
 // (MS-NLMP 3.1.5.12: MIC = HMAC_MD5(ExportedSessionKey, N || C || A with
 // the 16 MIC bytes zeroized)) as a spec-text invariant plus one
 // cross-implementation vector, and the encoder's byte layout.

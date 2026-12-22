@@ -1,32 +1,22 @@
 ///
-/// Shared wire primitives (refactor-plan §3.1, Stage 3): concatenation,
-/// DER definite-length encoding, TLV primitives, and the little-endian
-/// integer kit.
+/// Shared wire primitives: concatenation, DER definite-length encoding,
+/// TLV primitives, the little-endian integer kit, and one
+/// policy-parameterized length decoder shared by the BER/DER parsers.
+/// The acceptance stances live in named policies; each parser keeps a
+/// thin adapter that maps the shared error into its own channel.
 ///
-/// Merge provenance — every collapsed set was diffed for edge-case behavior
-/// (long-form boundary at 127, empty buffers, truncation, overflow) first:
-///   * concat2 / concatMany — all local copies were byte-identical.
-///   * derLength — Kerberos/Encoding.encodeLength and GssApi.derLength were
-///     equivalent (minimal long form via leading-zero strip, 1–4 bytes).
-///   * LE kit — BitConverter.GetBytes (Smb) and the explicit-shift variants
-///     (Ntlm/Encoding, Kerberos/Encryption) produce identical bytes; the
-///     explicit-shift implementation is kept so results never depend on
-///     target endianness.
-/// Fixed after ruling (was a reported divergence):
-///   * Auth.BerEncode.berLen truncated lengths >= 65536 to the low 16 bits
-///     (no 0x83 form); replaced by derLength in the prioritized hotfix, all
-///     call sites migrated, vectors pinned in BerEncodeLengthVectorsTests.
-/// Merged as one policy-parameterized mechanism (plan §3.4 rev 4):
-///   * The three length DECODERS (Parsing.parseLength, Ldap.decodeLengthAt,
-///     TicketIngestion.decodeDefiniteLength) — see decodeLength and the
-///     named lenientBer / strictDer policies below.
+/// See decodeLength and the named lenientBer / strictDer policies below.
+///
 module internal Fauli.Wire
 
 open System
 
 
 ///
+/// <summary>
 /// Concatenate two byte arrays.
+/// </summary>
+///
 let concat2 (a : byte array) (b : byte array) : byte array =
     let result = Array.zeroCreate<byte> (a.Length + b.Length)
     Array.Copy(a, 0, result, 0, a.Length)
@@ -35,7 +25,10 @@ let concat2 (a : byte array) (b : byte array) : byte array =
 
 
 ///
+/// <summary>
 /// Concatenate multiple byte arrays.
+/// </summary>
+///
 let concatMany (arrays : byte array array) : byte array =
     let result = Array.zeroCreate<byte> (arrays |> Array.sumBy Array.length)
     let rec copyLoop idx offset =
@@ -49,8 +42,11 @@ let concatMany (arrays : byte array array) : byte array =
 
 
 ///
+/// <summary>
 /// DER definite-length encoding: short form below 128, minimal long form
 /// (leading zeros stripped) above.
+/// </summary>
+///
 let derLength (len : int) : byte array =
     match len < 128 with
     | true -> [| byte len |]
@@ -64,14 +60,20 @@ let derLength (len : int) : byte array =
 
 
 ///
+/// <summary>
 /// Single-byte DER tag (tag number below 31).
+/// </summary>
+///
 let derTag (tagClass : int) (constructed : bool) (tagNumber : int) : byte array =
     let constructionBit = match constructed with | true -> 0x20 | false -> 0
     [| byte (tagClass <<< 6 ||| constructionBit ||| tagNumber) |]
 
 
 ///
+/// <summary>
 /// Tag-length-value with a pre-encoded tag.
+/// </summary>
+///
 let derTlv (tag : byte array) (value : byte array) : byte array =
     concatMany [| tag; derLength value.Length; value |]
 
@@ -126,13 +128,14 @@ let readUint32Le (arr : byte array) (offset : int) : uint32 =
 
 
 // ---------------------------------------------------------------------------
-// Policy-parameterized definite-length decode (refactor-plan §3.4, ruling B
-// amendment). One mechanism; the acceptance stances live in named policies,
-// the error channel stays boundary-owned via thin per-parser adapters.
+// Policy-parameterized definite-length decode. One mechanism; acceptance
+// stances live in named policies; the error channel stays boundary-owned
+// via thin per-parser adapters.
 // ---------------------------------------------------------------------------
 
 ///
 /// Stance on the BER indefinite-length marker 0x80.
+///
 type IndefiniteStance =
     | Reject
     | AcceptAsZero
@@ -140,8 +143,9 @@ type IndefiniteStance =
 
 ///
 /// Source of the long-form octet count from the first length byte. X.690
-/// §8.1.3.2 reads the count from the low 7 bits; Nibble is a documented
-/// legacy leniency of the BER parsers, not the spec rule.
+/// §8.1.3.2 reads the count from the low 7 bits; Nibble is a legacy BER
+/// leniency, not the spec rule.
+///
 type LengthOctetCountMask =
     | Nibble
     | Low7Bits
@@ -149,6 +153,7 @@ type LengthOctetCountMask =
 
 ///
 /// Enumerable leniency axes of a definite-length decoder.
+///
 type LengthPolicy =
     { Indefinite: IndefiniteStance
       MaxOctetCount: int option
@@ -158,6 +163,7 @@ type LengthPolicy =
 
 ///
 /// Shared length-decode failure; each parser maps it into its own channel.
+///
 type LengthError =
     | IndefiniteRejected
     | ZeroOctetsRejected
@@ -166,11 +172,13 @@ type LengthError =
 
 
 ///
+/// <summary>
 /// BER-side stance (Kerberos Parsing and ccache/kirbi TicketIngestion):
-/// indefinite 0x80 reads as length 0, zero-octet long forms (0x90 range)
-/// read as length 0, any octet count up to 15 accepted, truncated length
-/// bytes are the only failure. The nibble mask reproduces both parsers
-/// exactly; it is legacy leniency, not the X.690 rule.
+/// indefinite 0x80 reads as length 0, zero-octet long forms read as length
+/// 0, any octet count up to 15 accepted, truncated length bytes are the
+/// only failure. The nibble mask is legacy leniency, not the X.690 rule.
+/// </summary>
+///
 let lenientBer : LengthPolicy =
     { Indefinite = AcceptAsZero
       MaxOctetCount = None
@@ -179,11 +187,14 @@ let lenientBer : LengthPolicy =
 
 
 ///
+/// <summary>
 /// Strict DER stance (Ldap): indefinite 0x80 rejected, zero-octet long forms
 /// rejected, long-form octet counts limited to 1..4, truncated length bytes
 /// rejected. The count comes from the low 7 bits per X.690, which reproduces
 /// the historical Ldap decoder exactly — leading bytes 0x91..0x94 through
 /// 0xF1..0xF4 are rejected as oversized counts.
+/// </summary>
+///
 let strictDer : LengthPolicy =
     { Indefinite = Reject
       MaxOctetCount = Some 4
@@ -192,8 +203,11 @@ let strictDer : LengthPolicy =
 
 
 ///
+/// <summary>
 /// Long-form octet count declared by the first length byte under the policy's
 /// mask.
+/// </summary>
+///
 let lengthOctetCount (policy : LengthPolicy) (lenFirst : int) : int =
     match policy.OctetCountMask with
     | Nibble -> lenFirst &&& 0x0F
@@ -201,8 +215,11 @@ let lengthOctetCount (policy : LengthPolicy) (lenFirst : int) : int =
 
 
 ///
+/// <summary>
 /// Decode a definite length at pos (the length byte itself), honoring the
 /// policy. Returns (contentLength, contentStartPos) or a LengthError.
+/// </summary>
+///
 let decodeLength (policy : LengthPolicy) (data : byte array) (pos : int) : Result<int * int, LengthError> =
     let foldOctets (start : int) (count : int) : int =
         let rec loop p stop acc =
@@ -238,8 +255,9 @@ let decodeLength (policy : LengthPolicy) (data : byte array) (pos : int) : Resul
 
 ///
 /// Computation expression for sequential fallible operations sharing one
-/// error channel inside a step body (refactor-plan §6): defined once here,
-/// used only below concept granularity, never at a pipeline call site.
+/// error channel inside a step body: defined once here, used only below
+/// concept granularity, never at a pipeline call site.
+///
 type internal ResultBuilder() =
     member _.Bind(x : Result<'a, 'e>, f : 'a -> Result<'b, 'e>) : Result<'b, 'e> =
         match x with
@@ -252,5 +270,6 @@ type internal ResultBuilder() =
 
 
 ///
-/// The single permitted in-body sequencing mechanism (plan §6).
+/// The single permitted in-body sequencing mechanism.
+///
 let internal result = ResultBuilder()

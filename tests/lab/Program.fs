@@ -74,8 +74,8 @@ let mkRequest (connectionType : ConnectionType) (user : string) : Authentication
     AuthenticationRequest.create connectionType (userPassword user) dc dc dc
 
 // Arming variant: SESSION_SETUP SecurityMode 0x03 (SIGNING|ENCRYPT_DATA)
-// so the DC arms the session's encryption keys; encrypted probes must use
-// this or their first transform RSTs (2026-12-21).
+// so the server arms the session's encryption keys; encrypted probes
+// must use this or their first transform is rejected.
 let mkRequestEnc (connectionType : ConnectionType) (user : string) : AuthenticationRequest =
     { mkRequest connectionType user with requestSessionEncryption = true }
 
@@ -268,16 +268,13 @@ let internal treeConnectEx (sess : SmbSession) (msgId : uint64) (hostStr : strin
     // mode: 0 = plain, 1 = signed, 2 = encrypted (transform header);
     // encOverride swaps the session cipher for the encrypted variant probes.
     let path = Encoding.Unicode.GetBytes(sprintf "\\\\%s\\%s" hostStr share)
-    // Windows on this DC rejects the MS-SMB2 2.2.9 TreeId=0xFFFFFFFF literal
-    // with ACCESS_DENIED and accepts TreeId=0 (impacket-on-the-wire + A/B
-    // probe against the same session: 0xFFFFFFFF -> denied, 0 -> treeId=1;
-    // creditRequest/procId mutations are innocent, 2026-12-21).
+    // Windows on this server rejects the MS-SMB2 2.2.9 TreeId=0xFFFFFFFF
+    // literal with ACCESS_DENIED and accepts TreeId=0.
     let header = buildSmb2Header 3us msgId sess.SessionId 0u 1us
     // MS-SMB2 2.2.9 TREE_CONNECT: StructureSize(2) Reserved(2)
     // PathOffset(2) PathLength(2!) — 2-byte length, path starts at the
-    // declared offset. (A 4-byte PathLength here shifted the path by 2 and
-    // the DC answered ACCESS_DENIED to every tree connect; byte-diffed
-    // against a Windows-accepted impacket request, 2026-12-21.)
+    // declared offset; a 4-byte PathLength shifts the path by 2 and the
+    // server answers ACCESS_DENIED to every tree connect.
     let body =
         Array.concat
             [| le16 9us; le16 0us; le16 72us; le16 (uint16 path.Length); path |]
@@ -286,13 +283,10 @@ let internal treeConnectEx (sess : SmbSession) (msgId : uint64) (hostStr : strin
     let wire =
         match mode, sess.SigningKey with
         | 2, _ ->
-            // Encrypted messages carry the signature too: the reference
-            // (impacket sendSMB signs whenever SigningActivated, then wraps
-            // in the transform) puts SMB2_FLAGS_SIGNED + CMAC inside the
-            // ciphertext; an unsigned inner made Fauli's transforms look
-            // like protocol violations to the DC (RST) while the transform
-            // itself was byte-perfect — inner byte-diff vs a Windows-accepted
-            // request 2026-12-21.
+            // Encrypted messages carry the signature too: sign-then-encrypt
+            // (SMB2_FLAGS_SIGNED + CMAC inside the ciphertext); an unsigned
+            // inner makes transforms look like protocol violations and the
+            // server drops the connection.
             let inner =
                 match sess.SigningKey with
                 | Some sk ->
@@ -410,9 +404,7 @@ let internal gateAdminControl (sess : SmbSession) : unit =
     tryPlain 0 []
 
 let internal gateShareRead (discovered : string array) (sess : SmbSession) =
-    // Owner-supplied share name "it" leads; discovery results and historical
-    // guesses follow (2026-12-21: discovery returned 0 entries, owner gave
-    // the name directly).
+    // Discovered shares lead; known share names follow.
     let candidates =
         Array.append discovered [| "it"; "IT_Folders"; "IT-Folders"; "Shares"; "IPC$" |]
         |> Array.filter (fun s -> s.Length > 0)
@@ -428,7 +420,7 @@ let internal gateShareRead (discovered : string array) (sess : SmbSession) =
         else
             let share = candidates.[i]
             // "it" additionally gets the oracle's exact accepted form:
-            // IP-host path \\192.168.10.38\it (impacket got treeId=1 with it).
+            // the IP-host path \\192.168.10.38\it.
             let hostStr = if share = "it" && i = 0 then "192.168.10.38" else dcHost
             try
                 let status, treeId, dump = treeConnectEx sess msgId hostStr share 1 None
@@ -607,8 +599,8 @@ let internal gateTapRun
         match hits with
         | [] -> None
         | xs -> List.last xs |> Some
-    // Owner ruling 2026-12-21: Type3 UNIFIED ON INTERSECTION on both
-    // transports - assert Type3 == Type2 &&& this transport's Type1.
+    // Type3 flags are the intersection: assert Type3 == Type2 &&& this
+    // transport's Type1.
     let saw2 = newLines |> List.exists (fun s -> s.Contains "type2")
     let saw3 = newLines |> List.exists (fun s -> s.Contains "type3")
     let intersectOk =
@@ -721,7 +713,7 @@ let internal kdfCrossCheck () : unit =
     | Error e -> printfn "    (KDFX derive failed %A)" e
 
 let internal replayProbes (user : string) : unit =
-    // Overseer step 2 (keys equal ⇒ sequencing/replay window):
+    // Replay-window probes (keys equal ⇒ sequencing/replay window):
     //  P-B: two transforms back-to-back on one armed session, single read.
     //  P-C: UNSIGNED inner transform (isolates inner-CMAC verification).
     //  P-D: is the connection alive after the RST attempt?
@@ -807,7 +799,7 @@ let internal replayProbes (user : string) : unit =
 // advertises CCM-only). A local Samba 4.24 instance restricted to
 // AES-128-GCM (standalone, tdbsam local user) is the oracle: cipher lists
 // intersect at GCM only, so a green gate here is positive proof of the
-// GCM code path against a real server. Owner ruling 2026-12-21.
+// GCM code path against a real server.
 let sambaHost =
     match Host.create "127.0.0.2" with
     | Ok h -> h
@@ -870,25 +862,23 @@ let private sealSendRecv (sess : SmbSession) (mode : int) (msgId : uint64) (cmd 
 let private queryDirectoryRaw (sess : SmbSession) (msgId : uint64) (treeId : uint32) (mode : int) : uint32 * uint32 * int =
     // Samba (unlike Windows) has no tree-relative all-FF FID path for
     // QUERY_DIRECTORY: the all-FF FID fails its open-table lookup with
-    // NT_STATUS_FILE_CLOSED. Real clients (smbclient's `ls`, verified
-    // against 127.0.0.2 via opcode counts) do CREATE + QUERY + CLOSE.
-    // MS-SMB2 2.2.13 CREATE (impacket SMB2Create, 56B fixed):
+    // NT_STATUS_FILE_CLOSED. Real clients (smbclient's `ls`) do
+    // CREATE + QUERY + CLOSE.
+    // MS-SMB2 2.2.13 CREATE, 57-byte body:
     //   SS(2)=57 | SecFlags(1) | Oplock(1) | Impersonation(4)=2
     //   | SmbCreateFlags(8) | Reserved(8) | DesiredAccess(4)=0x00100089
     //   | FileAttributes(4)=0x80 | ShareAccess(4)=7 | Disposition(4)=1
     //   | Options(4)=0x20 (FILE_DIRECTORY_FILE) | NameOffset(2)=0
     //   | NameLength(2)=0 | CtxOffset(4) | CtxLength(4)   [name = share root]
-    // (Samba's parser: dyn_offset = 64 + actual body length; NameOffset
-    // must be 0 when NameLength is 0, else >= dyn_offset (120 for the
-    // 56-byte fixed body — an earlier 88 got INVALID_PARAMETER).
+    // Samba's parser computes dyn_offset = 64 + actual body length;
+    // NameOffset must be 0 when NameLength is 0, else >= dyn_offset.
     // Response FileId at 64+64 = 128.
-    // RELAY BYTE-DIFF (127.0.0.3:4445 capture, smbclient accepted CREATE
-    // body, 2026-12-21): smbclient sends a 57-BYTE body — the 56-byte
-    // fixed part plus one trailing pad byte — with NameOffset=120,
-    // NameLength=0, Impersonation=2, SS=57. A 56-byte body is rejected
-    // with STATUS_INVALID_PARAMETER by Samba's generic dispatch
-    // (minimum in-body size = StructureSize); Windows accepts it.
-    // That leniency gap is the whole CREATE finding — Fiewport note.)
+    // smbclient sends a 57-byte body — the 56-byte fixed part plus one
+    // trailing pad byte — with NameOffset=120, NameLength=0,
+    // Impersonation=2, SS=57. A 56-byte body is rejected with
+    // STATUS_INVALID_PARAMETER by Samba's generic dispatch (minimum in-body
+    // size = StructureSize); Windows accepts it. That leniency gap is the
+    // whole CREATE finding.
     let createBody =
         Array.concat
             [| le16 57us; [| 0uy; 0uy |]; le32 2u; Array.zeroCreate 16
@@ -939,7 +929,7 @@ let gateSambaGcm () =
         // plaintext tree connect + signed read. If this fails, the NTLM
         // key path itself disagrees with Samba and transforms are
         // irrelevant; if it passes, the fault is isolated to cipher keys
-        // or GCM framing. (Owner-directed experiment order, 2026-12-21.)
+        // or GCM framing.
         try
             let stP, tidP, dumpP = treeConnectEx s s.NextMessageId "127.0.0.2" "testshare" 1 None
             printfn "    (samba signed tree head=%s)" dumpP
@@ -1006,14 +996,12 @@ let internal mitsukiNtlm : ProtocolHandlerParams =
           domain = DomainName "MITSUKI"
           password = Password pw }
 
-/// Third-party NAS (Samba-derived), dialect 3.11, signing enforced.
-/// Owner data said "negotiate context advertises CCM ONLY"; the wire
-/// shows GCM-first and AES-128-GCM negotiated in every run - expectation
-/// updated to wire truth (owner accepted, 2026-12-21). This is the same
-/// suite Samba picks, so Mitsuki green + Samba green proves the NTLM
-/// cipher keys and framing against two independent third-party servers.
-/// Discriminator role unchanged: mitsuki-green + samba-red would have
-/// proven a GCM-framing-only fault (it did, pre-b90f65c).
+/// Third-party NAS (Samba-derived), dialect 3.11, signing enforced. The
+/// negotiate context advertises GCM-first and AES-128-GCM negotiates in
+/// every run. This is the same suite Samba picks, so Mitsuki green +
+/// Samba green proves the NTLM cipher keys and framing against two
+/// independent third-party servers; mitsuki-green + samba-red isolates a
+/// fault to GCM framing.
 let gateMitsuki () =
     match handleSmb mitsukiHost false mitsukiNtlm with
     | Ok resp ->
@@ -1075,7 +1063,7 @@ let gateMitsuki () =
 let main () =
     let sw = Diagnostics.Stopwatch.StartNew()
     gateType1Flags ()
-    // NTLM token capture on loopback-forwarded transports (owner decision data)
+    // NTLM token capture on loopback-forwarded transports
     let tapHost =
         match Host.create "127.0.0.1" with
         | Ok h -> h
@@ -1084,9 +1072,8 @@ let main () =
     startTap 445 dcHost 445
     gateTapRun "LDAP" ldapNtlmType1Flags (fun () -> handleLdap tapHost LdapConnectionConfig.defaults (ntlmParams "ad-test-low"))
     gateTapRun "SMB" smbNtlmType1Flags (fun () -> handleSmb tapHost false (ntlmParams "ad-test-low"))
-    // Owner ruling 2026-12-21 (third ruling): Type3 flags UNIFIED ON
-    // INTERSECTION across both transports. This gate was the PENDING
-    // placeholder; it now PASSes only if both tap runs above observed
+    // Type3 flags are the intersection on both transports; this gate
+    // PASSes only if both tap runs above observed
     // Type3 == Type2 &&& transport Type1 on the wire.
     let bothIntersected =
         [ "SMB"; "LDAP" ]
@@ -1113,8 +1100,8 @@ let main () =
     | Some (AuthSmb s) -> gateShareRead shares s
     | _ -> gate "SMB share read as ad-test-low (tree connect)" "authenticated SMB session" "no session" false
 
-    // Cross-implementation key-equality data (overseer step 1) + replay
-    // window probes (step 2). Data lines, not gates.
+    // Cross-implementation key-equality data + replay window probes.
+    // Data lines, not gates.
     match adminSmb with
     | Some (AuthSmb s) -> keyDump "admin-kerb" s
     | _ -> printfn "    (KEYDUMP admin-kerb: no session)"

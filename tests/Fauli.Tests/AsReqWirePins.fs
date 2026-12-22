@@ -1,8 +1,7 @@
 module Fauli.Tests.AsReqWirePins
 
-// AS-REQ wire pins for every builder entry point in Kerberos/Auth (plan §3.3).
-// Pinned BEFORE the AS-REQ collapse so the merge has a net: each caller's
-// exact bytes must survive the refactor unchanged.
+// AS-REQ wire pins for every builder entry point in Kerberos/Auth: each
+// caller's exact bytes are pinned.
 //
 // The random-nonce and clock-driven builders are pinned after canonicalizing
 // exactly the two non-deterministic fields:

@@ -1,10 +1,8 @@
 module Fauli.Tests.NtlmType3IntersectionTests
 
-// Owner resilience request Tier-1 (2026-12-21): crafted Type2 flag sets
-// against the production policies, asserting Type3 equals EXACTLY the
-// intersection on both transports. Pins the third ruling (UNIFIED ON
-// INTERSECTION) permanently: any regression to pass-through, or any
-// accidental widening of the accepted set, fails a row.
+// Crafted Type2 flag sets against the production policies, asserting Type3
+// equals EXACTLY the intersection on both transports. Any regression to
+// pass-through, or accidental widening of the accepted set, fails a row.
 
 open System
 open Xunit
@@ -93,9 +91,9 @@ let ``LDAP Type3 keeps intersecting - ruling applies to both transports`` () =
 
 [<Fact>]
 let ``matrix is not vacuous - old pass-through stance would fail the extra-flags row`` () =
-    // Negative control: with the retired id-passthrough stance the server's
-    // extra TargetTypeDomain bit WOULD reach Type3. If this assertion ever
-    // breaks, the matrix above stopped discriminating the ruling.
+    // Negative control: with an id-passthrough stance the server's extra
+    // TargetTypeDomain bit WOULD reach Type3. If this assertion ever
+    // breaks, the matrix above stopped discriminating.
     let passthrough : NtlmSpnegoPolicy =
         { type1Flags = smbNtlmType1Flags
           type3Flags = id

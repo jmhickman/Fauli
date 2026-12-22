@@ -18,6 +18,7 @@ open Fauli.Wire
 
 ///
 /// State after SMB2 dialect negotiation.
+///
 type SmbNegotiateState =
     { client : TcpClient
       stream : NetworkStream
@@ -34,6 +35,7 @@ type SmbNegotiateState =
 
 ///
 /// State after SMB2 session setup.
+///
 type SmbSessionState =
     { stream : NetworkStream
       sessionId : uint64
@@ -46,6 +48,7 @@ type SmbSessionState =
 
 ///
 /// Partial fill of a stream read into a fixed buffer.
+///
 type private ReadCursor =
     { buffer : byte array
       offset : int
@@ -54,6 +57,7 @@ type private ReadCursor =
 
 ///
 /// NetBIOS session header: a message we want, or a frame to skip (keep-alive, etc.).
+///
 type private NetbiosFrame =
     | SessionMessage of int
     | SkipFrame
@@ -61,6 +65,7 @@ type private NetbiosFrame =
 
 ///
 /// Cursor over SMB2 negotiate contexts while searching for ENCRYPTION_CAPABILITIES.
+///
 type private ContextCursor =
     { response : byte array
       remaining : int
@@ -69,6 +74,7 @@ type private ContextCursor =
 
 ///
 /// NTLM Type1 exchange plus identity, threaded through Type2/Type3 SESSION_SETUP.
+///
 type private NtlmSetup =
     { state : SmbNegotiateState
       policy : NtlmSpnegoPolicy
@@ -85,21 +91,25 @@ type private NtlmSetup =
 
 ///
 /// SMB2 protocol identifier: "SMB" + 0xFE.
+///
 let private smb2ProtocolId : byte array = Fauli.Constants.smb2ProtocolId  // 0xFE + "SMB"
 
 
 ///
 /// SMB2 negotiate request command.
+///
 let private smb2Negotiate = 0x0000us
 
 
 ///
 /// NT_STATUS_SUCCESS.
+///
 let private ntStatusSuccess = 0x00000000u
 
 
 ///
 /// NT_STATUS_MORE_PROCESSING_REQUIRED (NTLM second message expected).
+///
 let private ntStatusMoreProcessing = 0xC0000016u
 
 
@@ -118,10 +128,9 @@ let internal preauthZero : byte array = Array.zeroCreate<byte> 64
 
 ///
 /// Fold one message into the preauth chain: hash' = SHA512(hash || message).
-/// NOTE: always call this applied — `foldPreauth hash message`. In pipe form
-/// `hash |> foldPreauth message` silently reverses the arguments
-/// (SHA512(message || hash)), which broke every 3.1.1 signing/encryption
-/// key against Windows until caught from tap bytes on 2026-12-21.
+/// Always call this applied - `foldPreauth hash message`. In pipe form
+/// `hash |> foldPreauth message` silently reverses the arguments and
+/// computes SHA512(message || hash), deriving different keys.
 ///
 let internal foldPreauth (hash : byte array) (message : byte array) : byte array =
     preauthUpdate hash message
@@ -129,12 +138,14 @@ let internal foldPreauth (hash : byte array) (message : byte array) : byte array
 
 ///
 /// SMB 3.1.1 negotiate preauth: SHA512(0^64 || negoReq || negoResp).
+///
 let private negotiatePreauthHash (requestRaw : byte array) (response : byte array) : byte array =
     preauthUpdate (preauthUpdate preauthZero requestRaw) response
 
 
 ///
 /// Credit request: keep the window healthy (Windows clients routinely request credits).
+///
 let private creditRequestFor (creditCharge : uint16) : uint16 =
     match creditCharge with
     | 0us -> 0us
@@ -143,6 +154,7 @@ let private creditRequestFor (creditCharge : uint16) : uint16 =
 
 ///
 /// Populate a zeroed 64-byte buffer as an SMB2 header.
+///
 let private fillSmb2Header (command : uint16) (messageId : uint64) (sessionId : uint64) (treeId : uint32) (creditCharge : uint16) (h : byte array) : byte array =
     Array.Copy(smb2ProtocolId, 0, h, 0, 4)
     Array.Copy(uint16ToLe 0x40us, 0, h, 4, 2)
@@ -168,12 +180,14 @@ let internal buildSmb2Header (command : uint16) (messageId : uint64) (sessionId 
 
 ///
 /// Parse NTSTATUS from an SMB2 response header.
+///
 let private parseSmb2Status (header : byte array) : uint32 =
     BitConverter.ToUInt32(header, 8)
 
 
 ///
 /// Wrap data in a NetBIOS Session Message header (type=0x00, 3-byte big-endian length).
+///
 let internal wrapNetbiosMessage (data : byte array) : byte array =
     let len = data.Length
     [|[| 0x00uy; byte (len >>> 16); byte (len >>> 8 &&& 0xFF); byte (len &&& 0xFF) |]; data|]
@@ -182,6 +196,7 @@ let internal wrapNetbiosMessage (data : byte array) : byte array =
 
 ///
 /// Advance a stream-fill cursor. A zero-byte read stops the fill (partial buffer).
+///
 let private advanceCursor (cursor : ReadCursor) (got : int) : ReadCursor =
     match got with
     | 0 -> { cursor with remaining = 0 }
@@ -215,8 +230,11 @@ let private classifyNetbiosHeader (header : byte array) : NetbiosFrame =
 
 
 ///
+/// <summary>
 /// Read a NetBIOS Session Message from the stream: 4-byte header, then payload.
 /// Strips the NetBIOS framing. Keep-alives and any other non-message type are skipped.
+/// </summary>
+///
 let rec internal readNetbiosMessage (stream : NetworkStream) : byte array =
     match classifyNetbiosHeader (readExact stream 4) with
     | SkipFrame -> readNetbiosMessage stream
@@ -225,6 +243,7 @@ let rec internal readNetbiosMessage (stream : NetworkStream) : byte array =
 
 ///
 /// Read a raw SMB response: read the NetBIOS header, then read the SMB body.
+///
 let private readRawResponse (stream : NetworkStream) : byte array =
     readNetbiosMessage stream
 
@@ -239,13 +258,14 @@ let private sendRaw (stream : NetworkStream) (data : byte array) : byte array =
     stream.Flush()
     readNetbiosMessage stream
 
+
 ///
 /// Build an SMB2 negotiate context (MS-SMB2 2.2.6) with the given Id.
+/// Layout: Id(2) DataLength(2) Reserved(4), then Data. Servers read
+/// DataLength at +2; a reordered header field order is rejected with
+/// STATUS_INVALID_PARAMETER.
+///
 let private negotiationContext (id : uint16) (data : byte array) : byte array =
-    // Empirical wire layout from a Windows-accepted negotiate (impacket
-    // capture, this DC): Id(2) DataLength(2) Reserved(4) then Data.
-    // (An Id|Reserved|DataLength|Reserved variant returns
-    // STATUS_INVALID_PARAMETER from this DC — it reads DataLength at +2.)
     Array.append
         (concatMany
             [| uint16ToLe id
@@ -267,14 +287,10 @@ let private buildPreauthContext () : byte array =
 
 
 ///
-/// Build SMB2_ENCRYPTION_CAPABILITIES context (type 2).
-/// Offer AES-128-GCM then AES-128-CCM. The first-transform RST fix was
-/// NOT the advertisement — it was the client-side GCM re-preference in
-/// cipher selection (f839f9f keeps server-first-listed semantics). The
-/// full list is restored so GCM-only servers (hardened Windows policy,
-/// GCM-restricted Samba/NAS) negotiate GCM instead of getting CCM or
-/// nothing (owner ruling 2026-12-21; proven against a GCM-only Samba
-/// 4.24 instance in the lab gate).
+///
+/// SMB2_ENCRYPTION_CAPABILITIES context: offers AES-128-GCM then
+/// AES-128-CCM. Servers select from the offered list, so omitting GCM
+/// would strand GCM-only servers on CCM or on nothing at all.
 ///
 let private buildEncryptionContext () : byte array =
     let data =
@@ -287,6 +303,7 @@ let private buildEncryptionContext () : byte array =
 
 ///
 /// Pad to 8-byte alignment with zeros.
+///
 let private pad8 (offset : int) : byte array =
     match offset % 8 with
     | 0 -> [||]
@@ -295,6 +312,7 @@ let private pad8 (offset : int) : byte array =
 
 ///
 /// SMB2 client capability bits ([MS-SMB2] §2.2.3).
+///
 let private windowsClientCapabilities : uint32 =
     0x00000001u   // DFS
     ||| 0x00000002u   // LEASING
@@ -307,20 +325,21 @@ let private windowsClientCapabilities : uint32 =
 
 ///
 /// Build negotiate context block for SMB 3.1.1 (preauth + encryption).
+/// Each context is padded to an 8-byte boundary (MS-SMB2 2.2.6),
+/// including the last.
+///
 let private buildNegotiateContexts () : byte array =
     let c1 = buildPreauthContext ()
     let padC = pad8 c1.Length
     let c2 = buildEncryptionContext ()
-    // Each context is padded to an 8-byte boundary (MS-SMB2 2.2.6),
-    // including the last — matches the DC-accepted reference request.
     let padT = pad8 c2.Length
     Array.concat [| c1; padC; c2; padT |]
 
 
 ///
-/// Build an SMB2 NEGOTIATE body for a preferred dialect.
-/// Still offers a single dialect when the caller pins one (needed for dialect matrix tests),
-/// but capabilities/contexts follow a Windows-like client profile.
+/// Build an SMB2 NEGOTIATE body for a preferred dialect. A pinned dialect
+/// is offered alone; capabilities and negotiate contexts follow a
+/// Windows-like client profile.
 /// 
 let private buildSmbNegotiateBody (preferred : SmbDialect) : byte array =
     let clientGuid = Guid.NewGuid().ToByteArray()
@@ -367,6 +386,7 @@ let private buildSmbNegotiateBody (preferred : SmbDialect) : byte array =
 
 ///
 /// Cipher fallback when encryption is advertised but no context selected a cipher.
+///
 let private cipherFallback (hasEncryption : bool) : uint16 =
     match hasEncryption with
     | true -> cipherAes128Ccm
@@ -375,6 +395,7 @@ let private cipherFallback (hasEncryption : bool) : uint16 =
 
 ///
 /// Align a context length up to the next 8-byte boundary.
+///
 let private alignContextLength (dataLen : int) : int =
     let raw = 8 + dataLen
     match raw % 8 with
@@ -384,14 +405,14 @@ let private alignContextLength (dataLen : int) : int =
 
 ///
 /// SMB2_NEGOTIATE_CONTEXT type: ENCRYPTION_CAPABILITIES ([MS-SMB2] §2.2.3.1.2).
+///
 let private encryptionCapabilitiesContext = 0x0002us
 
 
 ///
-/// Cipher chosen from an ENCRYPTION_CAPABILITIES context list: per
-/// MS-SMB2 the server returns the SELECTED cipher(s) and the client uses
-/// the first one; no client-side re-preference (a GCM preference could
-/// pick a cipher the server did not arm — lab AD-Server-01, 2026-12-21).
+/// Cipher chosen from an ENCRYPTION_CAPABILITIES context list: the server
+/// returns the selected cipher first and the client uses it as offered;
+/// client-side re-preferencing can pick a cipher the server did not arm.
 ///
 let internal firstCipherAt (response : byte array) (dataStart : int) : uint16 option =
     let count = int (BitConverter.ToUInt16(response, dataStart))
@@ -408,6 +429,7 @@ let internal firstCipherAt (response : byte array) (dataStart : int) : uint16 op
 
 ///
 /// Read the first encryption cipher from a type-2 negotiate context, if present.
+///
 let private cipherFromEncryptionContext (response : byte array) (off : int) (dataLen : int) : uint16 option =
     let dataStart = off + 8
     match dataStart + 4 <= response.Length && dataLen >= 4 with
@@ -415,9 +437,10 @@ let private cipherFromEncryptionContext (response : byte array) (off : int) (dat
     | true -> firstCipherAt response dataStart
 
 
+///
+/// DataLength of a negotiate context; the field lives at +2 in the header.
+///
 let private contextDataLen (cursor : ContextCursor) : int =
-    // DataLength at +2 — the wire layout Windows actually emits/accepts
-    // (verified against a DC-accepted negotiate capture, 2026-12-21).
     int (BitConverter.ToUInt16(cursor.response, cursor.offset + 2))
 
 
@@ -448,6 +471,7 @@ and private cipherHereOrNext (cursor : ContextCursor) : uint16 option =
 
 ///
 /// Walk negotiate contexts looking for ENCRYPTION_CAPABILITIES (type 2).
+///
 let private findEncryptionCipherInContexts (response : byte array) (contextCount : int) (contextOffsetPkt : int) : uint16 option =
     walkEncryptionContexts
         { response = response
@@ -463,6 +487,7 @@ let private cipherOrFallback (hasEncryption : bool) (found : uint16 option) : ui
 
 ///
 /// CipherId from an SMB 3.1.1 negotiate body (contexts start at packet offset 64).
+///
 let private cipherFrom311Fields (response : byte array) (hasEncryption : bool) : uint16 =
     let body = Array.sub response 64 (response.Length - 64)
     findEncryptionCipherInContexts response (int (BitConverter.ToUInt16(body, 6))) (int (BitConverter.ToUInt32(body, 60)))
@@ -491,6 +516,7 @@ let private parseNegotiatedCipherId (response : byte array) (dialect : uint16) (
 
 ///
 /// Preauth hash for negotiate when dialect is 3.1.1; empty otherwise.
+///
 let private preauthForNegotiate (dialect : uint16) (requestRaw : byte array) (response : byte array) : byte array =
     match dialect = Fauli.Constants.smbDialect311 with
     | true -> negotiatePreauthHash requestRaw response
@@ -499,6 +525,7 @@ let private preauthForNegotiate (dialect : uint16) (requestRaw : byte array) (re
 
 ///
 /// Build negotiate state after a successful status parse.
+///
 let private buildNegotiateState (client : TcpClient) (stream : NetworkStream) (requestRaw : byte array) (response : byte array) : SmbNegotiateState =
     let body = Array.sub response 64 (response.Length - 64)
     let dialect = BitConverter.ToUInt16(body, 4)
@@ -521,6 +548,7 @@ let private buildNegotiateState (client : TcpClient) (stream : NetworkStream) (r
 
 ///
 /// Parse the selected dialect from an SMB2 Negotiate response.
+///
 let private parseNegotiateResponse (client : TcpClient) (stream : NetworkStream) (requestRaw : byte array) (response : byte array) : Result<SmbNegotiateState, AuthError> =
     let header = Array.sub response 0 64
     let status = parseSmb2Status header
@@ -540,15 +568,6 @@ let private parseNegotiateResponse (client : TcpClient) (stream : NetworkStream)
 let private buildSessionSetupRequest (securityBlob : byte array) (sessionId : uint64) (securityMode : byte) : byte array =
     let structureSize = uint16ToLe 0x19us // 25 per MS-SMB2
     let securityBufferLength = uint16ToLe (uint16 securityBlob.Length)
-    // Byte-exact DC-accepted wire shape (impacket capture 2026-12-21):
-    //   @0 StructureSize=25, @2 Flags, @3 SecurityMode, @4 Capabilities(4),
-    //   @8 Channel(4), @12 SecurityBufferOffset=88(2), @14 Length(2),
-    //   @16 PreviousSessionId(8, zero), blob at body+24 = packet 88.
-    //   Hypothesis tested-and-falsified on the wire (2026-12-21): this
-    //   layout causing the first-transform RST (DC reading a zero
-    //   SecurityBufferLength and never arming session encryption keys) —
-    //   the DC returns SUCCESS with SessionFlags=0x0 for this exact body
-    //   and the first transform RSTs regardless; do not "fix" the layout.
     let securityBufferOffset = uint16ToLe 88us
 
     concatMany [|
@@ -566,6 +585,7 @@ let private buildSessionSetupRequest (securityBlob : byte array) (sessionId : ui
 
 ///
 /// Parse the session ID, status, security blob, and SessionFlags from SESSION_SETUP response.
+///
 let private parseSessionSetupResponse (response : byte array) : uint64 * uint32 * byte array option * uint16 =
     let header = Array.sub response 0 64
     let sessionId = BitConverter.ToUInt64(header, 40)
@@ -589,6 +609,7 @@ let private parseSessionSetupResponse (response : byte array) : uint64 * uint32 
 
 ///
 /// Map wire dialect code to Signing.Dialect.
+///
 let private toSigningDialect (dialectCode : uint16) : Dialect =
     match dialectCode with
     | d when d = Fauli.Constants.smbDialect202 -> SMB202
@@ -621,6 +642,7 @@ let private sessionRequiresEncryption (dialect : uint16) (_capabilities : uint32
 /// Per-call values that vary between the Kerberos and NTLM finalize paths.
 /// The remaining finalize inputs (stream, dialect, capabilities, cipherId)
 /// come from the SmbNegotiateState already in scope at each call site.
+///
 type private SessionFinalizeParams =
     { sessionId : uint64
       sessionKey : byte array
@@ -630,16 +652,14 @@ type private SessionFinalizeParams =
 
 ///
 /// Finalize session state: signing key + optional encryption keys.
+/// When SESSION_SETUP requested SMB2_SESSION_REQ_FLAG_ENCRYPTION the
+/// server armed the encryption keys; the response echo of SessionFlags
+/// ENCRYPT_DATA appears only when the server REQUIRES encryption
+/// (MS-SMB2 2.2.5.1), so its absence on SUCCESS is normal.
+/// SessionEncryptionNotArmed is reserved for servers that clear the
+/// request flag and reject the first transform.
+///
 let private finalizeSessionState (state : SmbNegotiateState) (values : SessionFinalizeParams) : Result<SmbSessionState, AuthError> =
-    // Arming gate: when SESSION_SETUP requested SMB2_SESSION_REQ_FLAG_ENCRYPTION,
-    // the response MAY echo SessionFlags ENCRYPT_DATA — Windows sets it only
-    // when it REQUIRES encryption (MS-SMB2 2.2.5.1). Wire-tested on this DC
-    // (2026-12-21): SecurityMode 0x03 -> SUCCESS with SessionFlags=0x0 and NO
-    // echo, while the DC-accepted reference client requests 0x01 and its
-    // transforms are accepted - SecurityMode is NOT the discriminator for
-    // first-transform acceptance here (see docs/lab-report.md, open defect).
-    // SessionEncryptionNotArmed is reserved for servers that both clear the
-    // flag and reject the first transform.
     let dialect = toSigningDialect state.dialect
 
     match deriveSigningKey dialect values.sessionKey values.preauthOpt with
@@ -702,6 +722,7 @@ let private negotiateDialects (client : TcpClient) (preferred : SmbDialect) : Re
 
 ///
 /// Build a SPNEGO-wrapped Kerberos token for SMB session setup.
+///
 let private buildSmbKerberosToken (authParams : KerberosTicketParams) : Result<byte array, AuthError> =
     let (ServiceTicket ticketBytes) = authParams.serviceTicket
     match buildApReqFromDomain ticketBytes authParams.sessionKey authParams.clientRealm authParams.clientName with
@@ -709,17 +730,19 @@ let private buildSmbKerberosToken (authParams : KerberosTicketParams) : Result<b
     | Ok apReq -> buildSpnegoToken apReq |> Ok
 
 
+///
 /// SESSION_SETUP SecurityMode byte: 0x01 SIGNING_ENABLED; 0x03 adds
-/// SMB2_SESSION_REQ_FLAG_ENCRYPTION (0x02) so the server arms the
-/// session's encryption keys (response echoes SessionFlags ENCRYPT_DATA).
-/// Sending a TRANSFORM on an un-armed session is the RST trigger
-/// (lab AD-Server-01, 2026-12-21).
+/// SMB2_SESSION_REQ_FLAG_ENCRYPTION (0x02), which makes the server arm
+/// the session's encryption keys. Sending a TRANSFORM on a session whose
+/// keys were never armed makes the server close the connection.
+///
 let internal sessionSecurityMode (encryptRequested : bool) : byte =
     if encryptRequested then 0x03uy else 0x01uy
 
 
 ///
 /// Build the SMB2 SESSION_SETUP request carrying a Kerberos (SPNEGO/GSSAPI) token.
+///
 let private buildKerberosSessionSetupRequest (securityMode : byte) (authParams : KerberosTicketParams) : Result<byte array, AuthError> =
     match buildSmbKerberosToken authParams with
     | Error e -> e |> Error
@@ -731,6 +754,7 @@ let private buildKerberosSessionSetupRequest (securityMode : byte) (authParams :
 
 ///
 /// Preauth hash after folding a SESSION_SETUP request (3.1.1 only).
+///
 let private preauthAfterSessionSetupRequest (state : SmbNegotiateState) (smb2Request : byte array) : byte array =
     match state.dialect = Fauli.Constants.smbDialect311 with
     | true -> preauthUpdate state.preauthHash smb2Request
@@ -739,6 +763,7 @@ let private preauthAfterSessionSetupRequest (state : SmbNegotiateState) (smb2Req
 
 ///
 /// Optional preauth material for signing/encryption KDF after Kerberos SS.
+///
 let private kerberosPreauthOpt (state : SmbNegotiateState) (preauthAfterReq : byte array) : byte array option =
     match state.dialect = Fauli.Constants.smbDialect311 && preauthAfterReq.Length = 64 with
     | true -> Some preauthAfterReq
@@ -747,6 +772,7 @@ let private kerberosPreauthOpt (state : SmbNegotiateState) (preauthAfterReq : by
 
 ///
 /// Resolve effective session key from AP-REP processing outcome.
+///
 let private effectiveKeyFromEstablishment (establishment : SmbGssKeyEstablishment) (fallback : byte array) : byte array =
     match establishment with
     | SessionKeyReady k -> k
@@ -756,6 +782,7 @@ let private effectiveKeyFromEstablishment (establishment : SmbGssKeyEstablishmen
 
 ///
 /// Process optional AP-REP blob into a GSS establishment outcome.
+///
 let private establishmentFromBlob (blobOpt : byte array option) (fullKeyBytes : byte array) : SmbGssKeyEstablishment =
     match blobOpt with
     | Some blob when blob.Length > 16 -> processApRepForSmbKey blob fullKeyBytes
@@ -764,6 +791,7 @@ let private establishmentFromBlob (blobOpt : byte array option) (fullKeyBytes : 
 
 ///
 /// Continue Kerberos session setup after a successful or more-processing status.
+///
 let private finalizeKerberosSession (state : SmbNegotiateState) (sessionId : uint64) (status : uint32) (blobOpt : byte array option) (sessionFlags : uint16) (fullKeyBytes : byte array) (fallbackSessionKey : byte array) (preauthAfterReq : byte array) : Result<SmbSessionState, AuthError> =
     let establishment = establishmentFromBlob blobOpt fullKeyBytes
     
@@ -781,25 +809,22 @@ let private finalizeKerberosSession (state : SmbNegotiateState) (sessionId : uin
               sessionFlags = sessionFlags }
 
 
+///
+/// SMB 3.1.1 Kerberos SESSION_SETUP. The Kerberos context key for SMB key
+/// derivation is the AP-REP subkey when mutual auth delivers one, else
+/// the ticket session key truncated to 16 bytes; Windows derives signing
+/// and cipher keys from that 16-byte base, and using the full 32-byte
+/// AES-256 ticket key as base produces keys the server cannot match. The
+/// key-derivation preauth chain goes through the SESSION_SETUP request
+/// and stops there; the final response is not folded (MS-SMB2 3.3.5.3
+/// derives keys on receipt of the request).
+///
 let private smbKerberosSessionSetup (state : SmbNegotiateState) (authParams : KerberosTicketParams) (smb2Request : byte array) : Result<SmbSessionState, AuthError> =
     let (ServiceSessionKey (keyBytes, _)) = authParams.sessionKey
-    // Kerberos context key = AP-REP subkey when mutual auth delivers one,
-    // else the ticket session key TRUNCATED TO 16 BYTES — Windows and the
-    // impacket reference (smb3.py:885 `sessionKey.contents[:16]`) both derive
-    // signing/cipher keys from the 16-byte base. The full 32-byte AES-256
-    // ticket key as base made every transform undecryptable to the DC
-    // (RST on encrypted TREE_CONNECT, ACCESS_DENIED on signed ones —
-    // A/B on this DC 2026-12-21). NTLM keys are 16 bytes, unaffected.
     let sessionKey = keyBytes |> fun k -> Array.sub k 0 (min 16 k.Length)
     let preauthAfterReq = preauthAfterSessionSetupRequest state smb2Request
     let response = sendRaw state.stream smb2Request
     let sessionId, status, blobOpt, sessionFlags = parseSessionSetupResponse response
-    // Key-derivation context = chain through the SESSION_SETUP REQUEST,
-    // final response NOT folded (MS-SMB2 3.3.5.3 derives keys on receipt of
-    // the request; impacket reference derives identically and Windows
-    // accepts its keys — byte-proven against this DC 2026-12-21: folding
-    // the response derived different signing/cipher keys and the DC RST
-    // every transform).
     let preauthFinal = preauthAfterReq
     
     match status with
@@ -810,9 +835,10 @@ let private smbKerberosSessionSetup (state : SmbNegotiateState) (authParams : Ke
 
 
 ///
-/// Windows-like NTLMSSP Type1 flags. Public so lab tap gates and
-/// downstream consumers assert the Type3 intersection against the exact
-/// production DWORD, not a copy.
+/// <summary>
+/// Windows-like NTLMSSP Type1 flag set for the SMB transport.
+/// </summary>
+///
 let smbNtlmType1Flags : uint32 =
     NtlmFlags.NegotiateUnicode
     ||| NtlmFlags.NegotiateOem
@@ -832,10 +858,9 @@ let smbNtlmType1Flags : uint32 =
 
 ///
 /// SMB transport stance for the shared NTLM-SPNEGO pipeline: Type3 flags
-/// are the intersection of the Type2 challenge flags with SMB's own Type1
-/// set — UNIFIED ON INTERSECTION by owner ruling 2026-12-21 (was
-/// pass-through; docs/spnego-map.md divergence 2 is now adjudicated).
-/// Workstation fallback stays SMB's own (divergence 3, kept).
+/// are the intersection of the Type2 challenge flags with this Type1 set,
+/// the same rule LDAP uses; the workstation fallback is SMB's own.
+///
 let internal smbNtlmSpnegoPolicy : NtlmSpnegoPolicy =
     { type1Flags = smbNtlmType1Flags
       type3Flags = (fun challengeFlags -> challengeFlags &&& smbNtlmType1Flags)
@@ -844,6 +869,7 @@ let internal smbNtlmSpnegoPolicy : NtlmSpnegoPolicy =
 
 ///
 /// Truncate exported session key to 16 bytes when longer.
+///
 let private truncateSessionKey (k : byte array) : byte array =
     match k.Length >= 16 with
     | true -> Array.sub k 0 16
@@ -852,6 +878,7 @@ let private truncateSessionKey (k : byte array) : byte array =
 
 ///
 /// Prefer the second session id when the server assigned a non-zero value.
+///
 let private preferSessionId (sessionId3 : uint64) (sessionId1 : uint64) : uint64 =
     match sessionId3 <> 0UL with
     | true -> sessionId3
@@ -859,10 +886,11 @@ let private preferSessionId (sessionId3 : uint64) (sessionId1 : uint64) : uint64
 
 
 ///
-/// SMB 3.1.1 NTLM preauth for key derivation: nego + Type1 req + Type1 resp
-/// + Type3 req. The final (SUCCESS) response is NOT folded — the server
-/// derives keys on receipt of the Type3 request (impacket reference derives
-/// identically; Windows accepts its keys — proven on this DC 2026-12-21).
+/// SMB 3.1.1 NTLM preauth hash for key derivation: negotiate + Type1
+/// request + Type1 response + Type3 request. The final SUCCESS response
+/// is not folded — the server derives keys on receipt of the Type3
+/// request.
+///
 let private ntlmPreauthOpt (state : SmbNegotiateState) (req1 : byte array) (resp1 : byte array) (req3 : byte array) (_resp3 : byte array) : byte array option =
     match state.dialect = Fauli.Constants.smbDialect311 with
     | true ->
@@ -876,6 +904,7 @@ let private ntlmPreauthOpt (state : SmbNegotiateState) (req1 : byte array) (resp
 ///
 /// After the shared pipeline produced the wrapped Type3: send the final
 /// SESSION_SETUP and finalize the session.
+///
 let private continueNtlmAfterType3 (setup : NtlmSetup) (type3 : NtlmType3) : Result<SmbSessionState, AuthError> =
     let req3 =
         concat2
@@ -896,6 +925,7 @@ let private continueNtlmAfterType3 (setup : NtlmSetup) (type3 : NtlmType3) : Res
 ///
 /// Continue NTLM after Type2 bytes are extracted: shared challenge-sequence
 /// core (validate, decode, compute, wrap), then the SMB leg-2 exchange.
+///
 let private continueNtlmAfterType2 (setup : NtlmSetup) (type2Bytes : byte array) : Result<SmbSessionState, AuthError> =
     match completeType3 setup.policy setup.creds setup.type1 (requireValidType2 type2Bytes) with
     | Error e -> e |> Error
@@ -905,6 +935,7 @@ let private continueNtlmAfterType2 (setup : NtlmSetup) (type2Bytes : byte array)
 ///
 /// Full NetNTLMv2 over SMB2: Type1 SESSION_SETUP → Type2 challenge → Type3 SESSION_SETUP.
 /// MessageIds 1 and 2; caller NextMessageId = 3.
+///
 let private smbNtlmSessionSetup (state : SmbNegotiateState) (authParams : NtlmResponseParams) : Result<SmbSessionState, AuthError> =
     let (UserName user) = authParams.userName
     let (DomainName domain) = authParams.domain
@@ -936,6 +967,7 @@ let private smbNtlmSessionSetup (state : SmbNegotiateState) (authParams : NtlmRe
 
 ///
 /// Dispatch on ProtocolHandlerParams and perform the appropriate SMB session setup.
+///
 let private smbSessionSetup (state : SmbNegotiateState) (authParams : ProtocolHandlerParams) : Result<SmbSessionState, AuthError> =
     match authParams with
     | KerberosTicket krb ->
@@ -948,6 +980,7 @@ let private smbSessionSetup (state : SmbNegotiateState) (authParams : ProtocolHa
 
 ///
 /// Derive the authentication method from ProtocolHandlerParams.
+///
 let private authMethodFromParams (authParams : ProtocolHandlerParams) : AuthenticationMethod =
     match authParams with
     | KerberosTicket _ -> Kerberos
@@ -973,6 +1006,7 @@ let private wrapSmbResponse (session : SmbSession) (authParams : ProtocolHandler
 
 ///
 /// Pre-build Kerberos SESSION_SETUP so NEGOTIATE → SESSION_SETUP is immediate on the wire.
+///
 let private prebuiltKerberosSessionSetup (encryptRequested : bool) (authParams : ProtocolHandlerParams) : Result<(KerberosTicketParams * byte array) option, AuthError> =
     match authParams with
     | KerberosTicket krb ->
@@ -984,6 +1018,7 @@ let private prebuiltKerberosSessionSetup (encryptRequested : bool) (authParams :
 
 ///
 /// MessageId the caller should use after session setup (NTLM consumed 1+2).
+///
 let private nextMessageIdAfterSetup (authParams : ProtocolHandlerParams) : uint64 =
     match authParams with
     | NtlmResponse _ -> 3UL
@@ -992,6 +1027,7 @@ let private nextMessageIdAfterSetup (authParams : ProtocolHandlerParams) : uint6
 
 ///
 /// Build the public SmbSession handle from negotiate + session state.
+///
 let private buildSmbSession (negotiateState : SmbNegotiateState) (sessionState : SmbSessionState) (authParams : ProtocolHandlerParams) : SmbSession =
     { Stream = sessionState.stream
       SessionId = sessionState.sessionId
@@ -1005,6 +1041,7 @@ let private buildSmbSession (negotiateState : SmbNegotiateState) (sessionState :
 
 ///
 /// Run session setup using a prebuilt Kerberos request when available.
+///
 let private runSessionSetup (negotiateState : SmbNegotiateState) (authParams : ProtocolHandlerParams) (prebuilt : (KerberosTicketParams * byte array) option) : Result<SmbSessionState, AuthError> =
     match prebuilt with
     | Some (krb, req) -> smbKerberosSessionSetup negotiateState krb req
@@ -1013,6 +1050,7 @@ let private runSessionSetup (negotiateState : SmbNegotiateState) (authParams : P
 
 ///
 /// Dispose the client and surface a negotiate failure.
+///
 let private failNegotiate (client : TcpClient) (err : AuthError) : Result<AuthenticatedResponse, AuthError> =
     client.Dispose()
     err |> Error
@@ -1020,6 +1058,7 @@ let private failNegotiate (client : TcpClient) (err : AuthError) : Result<Authen
 
 ///
 /// Dispose negotiate client and surface a session-setup failure.
+///
 let private failSessionSetup (negotiateState : SmbNegotiateState) (err : AuthError) : Result<AuthenticatedResponse, AuthError> =
     negotiateState.client.Dispose()
     err |> Error
@@ -1027,6 +1066,7 @@ let private failSessionSetup (negotiateState : SmbNegotiateState) (err : AuthErr
 
 ///
 /// Continue after successful dialect negotiate.
+///
 let private continueAfterNegotiate (authParams : ProtocolHandlerParams) (prebuilt : (KerberosTicketParams * byte array) option) (negotiateState : SmbNegotiateState) : Result<AuthenticatedResponse, AuthError> =
     match runSessionSetup negotiateState authParams prebuilt with
     | Error e -> failSessionSetup negotiateState e
@@ -1037,6 +1077,7 @@ let private continueAfterNegotiate (authParams : ProtocolHandlerParams) (prebuil
 
 ///
 /// Continue after a live TCP client is open.
+///
 let private continueAfterOpen (preferred : SmbDialect) (encryptRequested : bool) (authParams : ProtocolHandlerParams) (prebuilt : (KerberosTicketParams * byte array) option) (clientResult : Result<System.Net.Sockets.TcpClient, AuthError>) : Result<AuthenticatedResponse, AuthError> =
     match clientResult with
     | Error e -> e |> Error
