@@ -128,7 +128,7 @@ type internal ServiceTicket = ServiceTicket of byte array
 type DomainName = DomainName of string
 
 
-module DomainName =
+module internal DomainName =
     let create (domain : string) : Result<DomainName, AuthError> =
         match String.IsNullOrWhiteSpace domain with
         | true -> UnexpectedError "Domain name cannot be empty" |> Error
@@ -155,7 +155,7 @@ type LdapConnectionConfig =
       connectTimeout : int }  /// milliseconds
 
 
-module LdapConnectionConfig =
+module internal LdapConnectionConfig =
     let defaults : LdapConnectionConfig =
         { transport = LdapPlain
           followReferrals = false
@@ -289,7 +289,7 @@ module Host =
 type UserName = UserName of string
 
 
-module UserName =
+module internal UserName =
     let create (name : string) : Result<UserName, AuthError> =
         match String.IsNullOrWhiteSpace name with
         | true -> UnexpectedError "Username cannot be empty" |> Error
@@ -301,7 +301,7 @@ module UserName =
 type Password = Password of string
 
 
-module Password =
+module internal Password =
     let create (pw : string) : Result<Password, AuthError> =
         match String.IsNullOrWhiteSpace pw with
         | true -> UnexpectedError "Password cannot be empty" |> Error
@@ -322,7 +322,7 @@ let private nonEmptyBytes (label : string) (rawData : byte array) : Result<byte 
 type Kirbi = private Kirbi of byte array
 
 
-module Kirbi =
+module internal Kirbi =
     let create (rawData : byte array) : Result<Kirbi, AuthError> =
         match nonEmptyBytes "Kirbi" rawData with
         | Error e -> e |> Error
@@ -335,7 +335,7 @@ module Kirbi =
 type Ccache = private Ccache of byte array
 
 
-module Ccache =
+module internal Ccache =
     let create (rawData : byte array) : Result<Ccache, AuthError> =
         match nonEmptyBytes "Ccache" rawData with
         | Error e -> e |> Error
@@ -370,7 +370,7 @@ module internal KerberosRealm =
 type ValidatedCertificate = private ValidatedCertificate of X509Certificate2
 
 
-module ValidatedCertificate =
+module internal ValidatedCertificate =
     let create (cert : X509Certificate2) : Result<ValidatedCertificate, AuthError> =
         match Option.ofObj cert with
         | None -> CertificateInvalid |> Error
@@ -398,7 +398,7 @@ type CertificateCredential =
       privateKey : PrivateKey }
 
 
-module CertificateCredential =
+module internal CertificateCredential =
     let create (certificate : ValidatedCertificate) (privateKey : PrivateKey) : CertificateCredential =
         { certificate = certificate
           privateKey = privateKey }
@@ -444,7 +444,7 @@ type SAMLCredential =
       expiresAt : DateTimeOffset }
 
 
-module SAMLCredential =
+module internal SAMLCredential =
     let create (assertion : SamlAssertion) (authnContext : SamlAuthnContext) (expiresAt : DateTimeOffset) : Result<SAMLCredential, AuthError> =
         match expiresAt < DateTimeOffset.Now with
         | true -> SamlAssertionExpired |> Error
@@ -629,5 +629,5 @@ type internal ErrorProtocol =
 
 ///
 /// Top-level workflow: solve authentication, then invoke protocol handler.
-type Authenticate =
+type internal Authenticate =
     AuthenticationRequest -> Result<AuthenticatedResponse, AuthError>
