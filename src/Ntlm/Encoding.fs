@@ -339,9 +339,33 @@ let private trySlicePayload (data : byte array) (offset : int) (len : int) : Res
 /// Parse a CHALLENGE_MESSAGE (Type 2) from raw bytes (MS-NLMP §2.2.2.1).
 /// One step body: the three header gates, the fixed fields, and the two
 /// security buffers share one error channel; the length-0 security-buffer
-/// fallback is decided inline where the lengths are read.
+/// fallback is decided by the buffer steps that read them.
 ///
 let decodeChallengeMessage : DecodeChallengeMessage = fun data ->
+    ///
+    /// Target name security buffer: absent when its length is zero.
+    let readTargetName (buf : byte array) (negotiateFlags : uint32) (offset : int) (len : int) =
+        match len > 0 with
+        | false -> None |> Ok
+        | true ->
+            result {
+                let! bytes = trySlicePayload buf offset len
+                return decodeTargetNameString negotiateFlags bytes |> Some
+            }
+
+
+    ///
+    /// Target info AvPairs: empty when its length is zero.
+    let readTargetInfo (buf : byte array) (offset : int) (len : int) =
+        match len > 0 with
+        | false -> [] |> Ok
+        | true ->
+            result {
+                let! _ = trySlicePayload buf offset len
+                return! parseAvPairs buf offset len
+            }
+
+
     result {
         let! data = requireChallengeHeader data
         let! data = requireNtlmsspSignature data
@@ -350,24 +374,10 @@ let decodeChallengeMessage : DecodeChallengeMessage = fun data ->
         let serverChallenge = Array.sub data 24 8
         let targetNameLen = int (readUint16Le data 12)
         let targetNameOffset = int (readUint32Le data 16)
-        let! targetName =
-            match targetNameLen > 0 with
-            | false -> None |> Ok
-            | true ->
-                result {
-                    let! bytes = trySlicePayload data targetNameOffset targetNameLen
-                    return decodeTargetNameString negotiateFlags bytes |> Some
-                }
+        let! targetName = readTargetName data negotiateFlags targetNameOffset targetNameLen
         let targetInfoLen = int (readUint16Le data 40)
         let targetInfoOffset = int (readUint32Le data 44)
-        let! targetInfo =
-            match targetInfoLen > 0 with
-            | false -> [] |> Ok
-            | true ->
-                result {
-                    let! _ = trySlicePayload data targetInfoOffset targetInfoLen
-                    return! parseAvPairs data targetInfoOffset targetInfoLen
-                }
+        let! targetInfo = readTargetInfo data targetInfoOffset targetInfoLen
         return
             { targetName = targetName
               negotiateFlags = negotiateFlags

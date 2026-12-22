@@ -3,7 +3,6 @@ module internal Fauli.Kerberos.Parsing
 
 open System
 
-
 open Fauli.Wire
 
 
@@ -111,16 +110,21 @@ let private parseLength (state : ParserState) : Result<int * ParserState, BerPar
 /// tag number. Consumed standalone by applicationTag and by parseTlv.
 ///
 let private parseTag (state : ParserState) : Result<BerTag * ParserState, BerParseError> =
+    ///
+    /// Long-form tag number read after the marker byte.
+    let longForm (tagByte : byte) (afterFirst : ParserState) =
+        result {
+            let! tagNumber, afterLong = parseLongTagNumber afterFirst
+            return (berTag tagByte tagNumber, afterLong)
+        }
+
+
     result {
         let! tagByte, afterFirst = readByte state
         return!
             match shortFormTagNumber tagByte with
             | Some n -> (berTag tagByte n, afterFirst) |> Ok
-            | None ->
-                result {
-                    let! tagNumber, afterLong = parseLongTagNumber afterFirst
-                    return (berTag tagByte tagNumber, afterLong)
-                }
+            | None -> longForm tagByte afterFirst
     }
 
 
