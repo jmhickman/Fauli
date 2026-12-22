@@ -1,6 +1,7 @@
 module Fauli.Tests.CcacheInteropLab
 
 open Xunit
+open Fauli.Domain
 open Fauli.Kerberos.TicketIngestion
 
 // Real-world pin: fixtures/lab-low.ccache, captured from a genuine MIT kinit
@@ -46,11 +47,28 @@ let ``MIT kinit ccache from the AD lab parses end-to-end`` () =
         Assert.Fail($"MIT kinit output must parse, got: {e}")
 
 [<Fact>]
-let ``extractTgtFromCcache accepts the fresh MIT lab ccache`` () =
-    match extractTgtFromCcache (labLowBytes ()) with
+let ``extractTgtFromCcache accepts the MIT lab ccache regardless of wall clock`` () =
+    // A live capture ages; KerberosTGTExpired is the parser correctly
+    // reading the ticket's endtime, not a grammar failure, so it is an
+    // acceptable outcome here — only parse-error channels are bugs.
+    let raw = labLowBytes ()
+    let text = System.Text.Encoding.ASCII.GetString raw
+    Assert.True(text.Contains "X-CACHECONF:", "fixture must carry an X-CACHECONF config entry")
+    match parseCcache raw with
+    | Ok cred ->
+        Assert.Equal<string list>([ "ad-test-low" ], cred.clientName)
+        Assert.Equal("AD-LAB.LOCAL", cred.clientRealm)
+        Assert.Equal<string list>([ "krbtgt"; "AD-LAB.LOCAL" ], cred.serverName)
+        Assert.Equal(18, int cred.sessionKey.enctype)
+        Assert.Equal(32, cred.sessionKey.contents.Length)
+        Assert.Equal(1222, cred.ticketBytes.Length)
+    | Error e ->
+        Assert.Fail($"MIT kinit grammar must parse, got: {e}")
+    match extractTgtFromCcache raw with
     | Ok tgt ->
         Assert.Equal(18, int tgt.sessionKey.enctype)
         Assert.Equal(32, tgt.sessionKey.contents.Length)
         Assert.Equal(Some "AD-LAB.LOCAL", tgt.crealm)
+    | Error KerberosTGTExpired -> ()
     | Error e ->
-        Assert.Fail($"Fresh TGT must extract, got: {e}")
+        Assert.Fail($"extraction may only age into KerberosTGTExpired, got: {e}")
