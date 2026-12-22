@@ -38,9 +38,6 @@ type AuthError =
     | OAuthInsufficientScopes
     | OAuthClientCredentialsInvalid
     | SamlAssertionExpired
-    /// SESSION_SETUP requested SMB2_SESSION_REQ_FLAG_ENCRYPTION but the
-    /// response SessionFlags did not echo ENCRYPT_DATA: the session is not
-    /// armed and any TRANSFORM on it will be RST by the server.
     | SessionEncryptionNotArmed
     | SamlAssertionInvalid
     | SamlIdPUnreachable
@@ -485,6 +482,7 @@ type Credential =
 /// <item><term>kdcHost</term><description>KDC / domain-controller address for Kerberos AS/TGS exchanges. Ignored for non-Kerberos protocols.</description></item>
 /// <item><term>connectHost</term><description>TCP connect target for the application protocol (LDAP/SMB/…); the protocol handler connects to this host.</description></item>
 /// <item><term>spnHost</term><description>Hostname used to build the Kerberos SPN (<c>cifs/…</c>, <c>ldap/…</c>). Must be an FQDN when targeting Active Directory; bare IPs usually fail Kerberos SPN lookup. Required — callers must decide which name the KDC should see, even if it happens to be the same as <c>connectHost</c>.</description></item>
+/// <item><term>requestSessionEncryption</term><description>SMB only: send SESSION_SETUP SecurityMode 0x03 so the server arms the session's encryption keys; false (default) sends 0x01, signing only. A transform sent on a session whose keys were never armed is rejected by the server.</description></item>
 /// </list>
 /// </summary>
 /// 
@@ -494,11 +492,6 @@ type AuthenticationRequest =
       kdcHost : Host
       connectHost : Host
       spnHost : Host
-      /// SMB only: request SESSION_SETUP SecurityMode 0x03
-      /// (SIGNING_ENABLED | SMB2_SESSION_REQ_FLAG_ENCRYPTION 0x02) so the
-      /// server arms the session's encryption keys; false (default) keeps
-      /// 0x01 signing-only. A transform sent on a session whose keys were
-      /// never armed is rejected by the server.
       requestSessionEncryption : bool }
 
 
