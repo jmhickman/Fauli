@@ -5,7 +5,6 @@
 /// Acceptance rules are named policies; each parser maps the shared error
 /// into its own error channel.
 ///
-/// See decodeLength and the named lenientBer / strictDer policies below.
 module internal Fauli.Wire
 
 open System
@@ -127,9 +126,7 @@ let readUint32Le (arr : byte array) (offset : int) : uint32 =
 
 
 // ---------------------------------------------------------------------------
-// Policy-parameterized definite-length decode. One mechanism; acceptance
-// stances live in named policies; the error channel stays boundary-owned
-// via thin per-parser adapters.
+// Policy-parameterized definite-length decode.
 // ---------------------------------------------------------------------------
 
 ///
@@ -250,8 +247,7 @@ let decodeLength (policy : LengthPolicy) (data : byte array) (pos : int) : Resul
 
 ///
 /// Computation expression for sequential fallible operations sharing one
-/// error channel inside a step body: defined once here, used only below
-/// concept granularity, never at a pipeline call site.
+/// error channel inside a step body.
 ///
 type internal ResultBuilder() =
     member _.Bind(x : Result<'a, 'e>, f : 'a -> Result<'b, 'e>) : Result<'b, 'e> =
@@ -264,6 +260,4 @@ type internal ResultBuilder() =
     member _.ReturnFrom(x : Result<'a, 'e>) : Result<'a, 'e> = x
 
 
-///
-/// The single permitted in-body sequencing mechanism.
 let internal result = ResultBuilder()

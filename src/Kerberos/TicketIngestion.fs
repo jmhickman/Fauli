@@ -58,7 +58,7 @@ type private CcachePrincipals =
 
 
 ///
-/// Mutable byte buffer used only at the serialization edge.
+/// Mutable byte buffer for the serialization edge.
 type private CcacheWriter =
     { buffer : ResizeArray<byte> }
 
